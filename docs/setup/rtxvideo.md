@@ -22,24 +22,51 @@ of latency).
 |---|---|---|
 | Upscale Low … Ultra | AI upscaling when the window is larger than the stream | any (RTX Video SDK 1.1 ships 1.6.0) |
 | Artifact Reduction Low … Ultra | removes compression blocking and banding at stream resolution; libplacebo scales afterwards | 1.8.2 or newer (NVIDIA VFX SDK 1.2+) |
+| HighBitrate Ultra (experimental), quality 19 | requests high-bitrate upscaling through NGX; actual model selection is unverified | existing 1.8.2+ UI gate only; no confirmed NGX support |
 | Streaming Medium / Ultra | upscaling plus artifact cleanup tuned for compressed streams, RTX 30 series or newer | 1.8.3 or newer (NVIDIA VFX SDK 1.3+) |
 
 chiaki-ng reads the version of the installed `nvngx_vsr.dll` at startup. With a
 DLL older than 1.8.2 the Artifact Reduction and Streaming entries are greyed out
 in Settings (the tooltip shows the installed version). If a mode is still
 rejected by the DLL or GPU, only that mode is skipped, the overlay shows
-"not supported (DLL/GPU)" and the log says which version is needed.
+"not supported (DLL/GPU)" and the log identifies the rejected mode.
 
-As of late 2026 the public NVIDIA downloads for GeForce cards only ship
-`nvngx_vsr.dll` 1.6.0 (RTX Video SDK); the NVIDIA Video Effects 1.3 package is
-only offered for the RTX Spark series, and Video Effects 0.7.6 does not include
-`nvngx_vsr.dll`.
+### Experimental HighBitrate Ultra: NGX versus Video Effects
+
+NVIDIA's [Video Effects VSR documentation](https://docs.nvidia.com/maxine/vfx/latest/Filters/VideoSuperResolution.html)
+defines **19 = HighBitrate_Ultra** for clean, high-bitrate natural or gaming
+video. It is not recommended for heavily compressed or severely blurred input.
+That mode table documents the **Video Effects API**, not NGX's
+`VSR.QualityLevel` parameter.
+
+This option only passes 19 to the existing Vulkan/NGX VSR path. It does not add
+a Video Effects backend. Public documentation reviewed on 2026-12-01 did not
+establish that NGX accepts 19 or selects the corresponding model. A successful
+NGX evaluation alone could mean the runtime ignored or normalized the value.
+The option and overlay therefore remain labelled experimental.
+
+The existing extended-mode DLL gate (1.8.2+) also applies to 19, including
+restoring the last mode after toggling VSR. This is a conservative prerequisite,
+not a verified minimum version or proof of support for 19. A rejected request
+uses the existing failure handling and regular scaler fallback. After three
+evaluation failures that mode is skipped for the session; an NGX exception
+disables VSR for the session. Other modes retain their existing behavior.
+
+For the documented Video Effects route, NVIDIA lists Windows 10/11 x64,
+Tensor Core GPUs from Turing through Blackwell, and driver 570.65 or newer
+([Windows requirements](https://docs.nvidia.com/maxine/vfx/latest/WindowsVFXSDK/GetStartedonWindows.html)).
+Its [installation guide](https://docs.nvidia.com/maxine/vfx/latest/WindowsVFXSDK/InstalltheVFXSDK.html)
+requires the SDK Core plus the separate `nvvfxvideosuperres` feature libraries
+and models for the GPU. Copying a newer `nvngx_vsr.dll` does not implement that
+API. If NGX rejects 19 or cannot demonstrate the intended model, a separate
+Video Effects integration with GPU image interop and model deployment is the
+follow-up; it is outside this experimental option.
 
 ## Usage
 
 1. Copy `nvngx_vsr.dll` (x64 release build from the SDK) into the chiaki-ng folder.
 2. Settings → Video → **RTX Video Super Resolution**: pick a mode (see above).
-3. Start a stream. Upscale and Streaming modes are only used when the window/screen
+3. Start a stream. Upscale, HighBitrate Ultra and Streaming modes are only used when the window/screen
    is larger than the stream resolution (e.g. 1080p stream on a 1440p/4K monitor).
    The stream stats overlay shows the active mode and its GPU time.
 
@@ -53,3 +80,30 @@ The log tells you what happened:
 When VSR is active it replaces the spatial upscaler of the selected video preset
 (FSR / FSRCNNX); everything else (color mapping, frame mixer, display target) still
 applies.
+
+## Windows / RTX 5070 verification checklist
+
+These are manual verification steps, not a claim that GPU testing has passed.
+
+1. Build this branch with `CHIAKI_ENABLE_NGX=ON` using the Windows x86_64 (VC)
+   workflow or the existing Windows build instructions. Record the commit,
+   Windows version, GPU/driver, SDK source and the loaded `nvngx_vsr.dll` path
+   and file version. Restart after changing DLLs because discovery is cached.
+2. First verify **Upscale Ultra (4)** on an SDR stream with the Vulkan renderer.
+   Make the output larger than the input (for example 1080p to 1440p/4K), and
+   turn off DLSS Neural Rendering upscaling so VSR can run. Capture the VSR
+   initialization/evaluation logs and the enhancement status/GPU time.
+3. With an older or missing DLL, verify that 19 is disabled in both menus.
+   With the extended-mode gate satisfied, select **HighBitrate Ultra
+   (experimental)** in Settings → Video and in the in-stream Enhancement panel.
+   Check that both show the same mode, that it survives restart, and that
+   toggling VSR off/on restores it. Verify that existing modes still work.
+4. Compare 4 and 19 using the same high-bitrate scene, input/output resolution,
+   codec and other enhancements. Save frame captures, logs, GPU times and
+   frame pacing observations. Check for errors, unchanged output, visual
+   regressions and loss of responsiveness. On rejection, confirm fallback and
+   that switching back to 4 still works.
+5. Report separately whether the request was sent, NGX accepted it, and there
+   is model-specific evidence of HighBitrate Ultra. Menu presence, persisted
+   value 19, or an "active" status alone proves none of the model behavior.
+   Until that evidence exists, report **NGX quality 19 unverified**.
