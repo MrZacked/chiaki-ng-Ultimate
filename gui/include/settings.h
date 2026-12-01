@@ -527,7 +527,8 @@ class Settings : public QObject
 		bool GetDirectFrameMapping() const { return settings.value("settings/direct_frame_mapping", true).toBool(); }
 		void SetDirectFrameMapping(bool enabled) { settings.setValue("settings/direct_frame_mapping", enabled); }
 		// RTX Video mode passed to NGX as VSR.QualityLevel: 0 = off, 1-4 = upscale,
-		// 8-11 = artifact reduction, 21/23 = streaming (see RtxVsr::isValidQuality)
+		// 8-11 = artifact reduction, 19 = experimental HighBitrate Ultra NGX request,
+		// 21/23 = streaming (see RtxVsr::isValidQuality)
 		int GetRtxVsrQuality() const { return ValidRtxVsrQuality(settings.value("settings/rtx_vsr_quality", 0).toInt()); }
 		void SetRtxVsrQuality(int quality)
 		{
@@ -542,7 +543,7 @@ class Settings : public QObject
 			const int q = ValidRtxVsrQuality(settings.value("settings/rtx_vsr_last_quality", 4).toInt());
 			return q ? q : 4;
 		}
-		static int ValidRtxVsrQuality(int q) { return ((q >= 1 && q <= 4) || (q >= 8 && q <= 11) || q == 21 || q == 23) ? q : 0; }
+		static int ValidRtxVsrQuality(int q) { return ((q >= 1 && q <= 4) || (q >= 8 && q <= 11) || q == 19 || q == 21 || q == 23) ? q : 0; }
 		// Frame generation backend: 0 = off, 1 = DLSS Frame Generation, 2 = FSR 3.1 Frame Generation,
 		// 3 = Flow (chiaki-ng's own, any GPU / OS), 4 = NVIDIA VFG (Windows), 5 = DLSS Frame Generation
 		// through NGX D3D12 (FrameGen::Backend::Dlss12)
