@@ -2,8 +2,8 @@
 
 chiaki-ng can upscale the stream with NVIDIA RTX Video Super Resolution (VSR), the same
 technology the NVIDIA driver uses for browser video. It runs on the GPU right before
-the frame is presented and adds roughly 1-5 ms of GPU time per frame (no extra frame
-of latency).
+the frame is presented. GPU cost varies with the mode, scaling and GPU; measure
+it on your system rather than assuming a fixed processing or latency budget.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ of latency).
 |---|---|---|
 | Upscale Low … Ultra | AI upscaling when the window is larger than the stream | any (RTX Video SDK 1.1 ships 1.6.0) |
 | Artifact Reduction Low … Ultra | removes compression blocking and banding at stream resolution; libplacebo scales afterwards | 1.8.2 or newer (NVIDIA VFX SDK 1.2+) |
-| HighBitrate Ultra (experimental), quality 19 | requests high-bitrate upscaling through NGX; actual model selection is unverified | existing 1.8.2+ UI gate only; no confirmed NGX support |
+| HighBitrate Ultra (experimental), quality 19 | requests high-bitrate upscaling through NGX; actual model selection is unverified | existing 1.8.2+ UI gate only; no documented NGX guarantee |
 | Streaming Medium / Ultra | upscaling plus artifact cleanup tuned for compressed streams, RTX 30 series or newer | 1.8.3 or newer (NVIDIA VFX SDK 1.3+) |
 
 chiaki-ng reads the version of the installed `nvngx_vsr.dll` at startup. With a
@@ -81,9 +81,35 @@ When VSR is active it replaces the spatial upscaler of the selected video preset
 (FSR / FSRCNNX); everything else (color mapping, frame mixer, display target) still
 applies.
 
+## Recorded local GPU checks (2026-12-01)
+
+A standalone native Vulkan/NGX probe matching this application's `Reserved16`,
+RGBA8 and `VSR.QualityLevel` protocol ran on an RTX 5070 with driver 616.92 and
+the actually loaded `nvngx_vsr.dll` 1.8.3.0. In separate fresh processes, 4 and
+19 each returned NGX success for three synthetic 640x360 to 1280x720 frames.
+Their outputs were stable and different. This confirms raw NGX acceptance on
+that configuration, not the identity of NVIDIA's named model or full chiaki-ng
+streaming behavior. It does not establish support on DLL 1.8.2 or other systems.
+
+A separate synthetic 1920x1080 benchmark used GPU timestamps around NGX commands,
+excluding upload/readback, submission, decoding and display. Each case used a
+fresh process, 10 warmup frames and 60 measured frames; all evaluations and
+timestamp queries succeeded.
+
+| Output | Quality 4 median / p95 | Quality 19 median / p95 |
+|---|---|---|
+| 2560x1440 | 6.16 / 6.49 ms | 9.81 / 10.05 ms |
+| 3840x2160 | 5.79 / 6.32 ms | 8.97 / 9.79 ms |
+
+These are short measurements of a repeated synthetic pattern. GPU clocks,
+background load and run order were not controlled; the lower 4K numbers must
+not be interpreted as a resolution scaling result. They do not measure real
+gameplay quality, stream latency, frame rate, frame pacing or long-term stability.
+
 ## Windows / RTX 5070 verification checklist
 
-These are manual verification steps, not a claim that GPU testing has passed.
+These steps cover full application and streaming verification. The standalone
+checks above do not complete this checklist.
 
 1. Build this branch with `CHIAKI_ENABLE_NGX=ON` using the Windows x86_64 (VC)
    workflow or the existing Windows build instructions. Record the commit,
@@ -106,4 +132,5 @@ These are manual verification steps, not a claim that GPU testing has passed.
 5. Report separately whether the request was sent, NGX accepted it, and there
    is model-specific evidence of HighBitrate Ultra. Menu presence, persisted
    value 19, or an "active" status alone proves none of the model behavior.
-   Until that evidence exists, report **NGX quality 19 unverified**.
+   Without model-specific evidence, report **HighBitrate Ultra model identity
+   unverified**, even when raw NGX acceptance has been demonstrated.
