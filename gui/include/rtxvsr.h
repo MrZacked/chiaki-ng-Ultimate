@@ -23,6 +23,8 @@ public:
     // nvngx_vsr.dll); the artifact reduction (8-11, output at input size) and
     // streaming modes (21/23, upscale + artifact cleanup, RTX 30 series or
     // newer) need nvngx_vsr.dll 1.8.2 / 1.8.3 or newer (NVIDIA VFX SDK 1.2/1.3).
+    // 19 requests HighBitrate Ultra experimentally: NVIDIA documents it for
+    // the Video Effects API, not this NGX path. NGX support is unverified.
     static bool isValidQuality(int quality);
     // Whether the mode keeps the input resolution instead of upscaling.
     static bool keepsResolution(int quality);
@@ -37,7 +39,8 @@ public:
     // Whether the installed nvngx_vsr.dll is new enough for the Artifact
     // Reduction and Streaming modes (1.8.2 or newer).
     static bool extendedModesAvailable();
-    // Whether `quality` needs the newer DLL (Artifact Reduction / Streaming).
+    // Extended requests, including experimental 19, use the newer-DLL gate.
+    // This version check does not establish NGX support for quality 19.
     static bool isExtendedQuality(int quality) { return quality > 4; }
 
     // Appends the Vulkan instance/device extensions NGX needs. They must be

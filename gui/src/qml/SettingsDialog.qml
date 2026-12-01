@@ -1055,14 +1055,15 @@ DialogView {
                         Layout.preferredWidth: 400
                         visible: Chiaki.settings.rtxVsrSupported
                         // NGX VSR.QualityLevel for each entry
-                        readonly property var modes: [0, 1, 2, 3, 4, 8, 9, 10, 11, 21, 23]
+                        readonly property var modes: [0, 1, 2, 3, 4, 8, 9, 10, 11, 19, 21, 23]
                         model: [qsTr("Off"),
                             qsTr("Upscale Low"), qsTr("Upscale Medium"), qsTr("Upscale High"), qsTr("Upscale Ultra"),
                             qsTr("Artifact Reduction Low"), qsTr("Artifact Reduction Medium"),
                             qsTr("Artifact Reduction High"), qsTr("Artifact Reduction Ultra"),
+                            qsTr("HighBitrate Ultra (experimental)"),
                             qsTr("Streaming Medium (RTX 30+)"), qsTr("Streaming Ultra (RTX 30+)")]
                         currentIndex: Math.max(0, modes.indexOf(Chiaki.settings.rtxVsrQuality))
-                        // Artifact Reduction / Streaming need nvngx_vsr.dll 1.8.2+.
+                        // Extended requests use the DLL gate; it does not verify NGX mode 19 support.
                         function modeAvailable(index) {
                             return modes[index] <= 4 || Chiaki.settings.rtxVsrExtendedModes;
                         }
@@ -1081,7 +1082,7 @@ DialogView {
                             highlighted: rtxVsrCombo.highlightedIndex === index
                         }
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("NVIDIA RTX Video on SDR streams (RTX 20 series or newer, Vulkan renderer). Needs nvngx_vsr.dll next to chiaki.exe.\nUpscale: sharper picture when the window is larger than the stream.\nArtifact Reduction: removes compression blocking and banding at stream resolution.\nStreaming: upscale plus artifact cleanup for compressed streams.\nArtifact Reduction and Streaming need nvngx_vsr.dll 1.8.2 or newer (NVIDIA VFX SDK 1.2/1.3).\nInstalled nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
+                        ToolTip.text: qsTr("NVIDIA RTX Video on SDR streams (RTX 20 series or newer, Vulkan renderer). Needs nvngx_vsr.dll next to chiaki.exe.\nUpscale: sharper picture when the window is larger than the stream.\nArtifact Reduction: removes compression blocking and banding at stream resolution.\nStreaming: upscale plus artifact cleanup for compressed streams.\nArtifact Reduction and Streaming need nvngx_vsr.dll 1.8.2 or newer (NVIDIA VFX SDK 1.2/1.3).\nHighBitrate Ultra: experimental NGX quality 19 request for clean, high-bitrate video. NVIDIA documents 19 for the Video Effects API; NGX support is unverified. The 1.8.2+ gate does not guarantee support.\nInstalled nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
                     }
 
                     Label {

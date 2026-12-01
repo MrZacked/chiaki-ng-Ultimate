@@ -20,7 +20,7 @@ Q_DECLARE_LOGGING_CATEGORY(chiakiGui);
 
 bool RtxVsr::isValidQuality(int quality)
 {
-    return (quality >= 1 && quality <= 4) || (quality >= 8 && quality <= 11) || quality == 21 || quality == 23;
+    return (quality >= 1 && quality <= 4) || (quality >= 8 && quality <= 11) || quality == 19 || quality == 21 || quality == 23;
 }
 
 bool RtxVsr::keepsResolution(int quality)
@@ -39,6 +39,7 @@ const char *RtxVsr::qualityName(int quality)
     case 9: return "AR Medium";
     case 10: return "AR High";
     case 11: return "AR Ultra";
+    case 19: return "HighBitrate Ultra (experimental NGX)";
     case 21: return "Streaming Medium";
     case 23: return "Streaming Ultra";
     default: return "Off";
@@ -822,7 +823,9 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
             d.eval_failures = 0;
             d.mode_failed[static_cast<size_t>(quality)] = true;
             qCWarning(chiakiGui) << "[rtx-vsr] The" << qualityName(quality) << "mode does not work here and is skipped; pick another mode";
-            if (quality > 4)
+            if (quality == 19)
+                qCWarning(chiakiGui) << "[rtx-vsr] Quality 19 (HighBitrate Ultra) is documented for the NVIDIA Video Effects API; support through NGX is unverified";
+            else if (quality > 4)
                 qCWarning(chiakiGui) << "[rtx-vsr] Artifact Reduction and Streaming modes need nvngx_vsr.dll 1.8.2 or newer (NVIDIA VFX SDK 1.2/1.3); streaming modes also need an RTX 30 series or newer GPU";
         }
         return false;

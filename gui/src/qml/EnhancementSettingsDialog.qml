@@ -59,14 +59,15 @@ DialogView {
                 Layout.preferredWidth: 600
                 visible: Chiaki.settings.rtxVsrSupported
                 // NGX VSR.QualityLevel for each entry
-                readonly property var modes: [0, 1, 2, 3, 4, 8, 9, 10, 11, 21, 23]
+                readonly property var modes: [0, 1, 2, 3, 4, 8, 9, 10, 11, 19, 21, 23]
                 model: [qsTr("Off"),
                     qsTr("Upscale Low"), qsTr("Upscale Medium"), qsTr("Upscale High"), qsTr("Upscale Ultra"),
                     qsTr("Artifact Reduction Low"), qsTr("Artifact Reduction Medium"),
                     qsTr("Artifact Reduction High"), qsTr("Artifact Reduction Ultra"),
+                    qsTr("HighBitrate Ultra (experimental)"),
                     qsTr("Streaming Medium (RTX 30+)"), qsTr("Streaming Ultra (RTX 30+)")]
                 currentIndex: Math.max(0, modes.indexOf(Chiaki.settings.rtxVsrQuality))
-                // Artifact Reduction / Streaming need nvngx_vsr.dll 1.8.2+.
+                // Extended requests use the DLL gate; it does not verify NGX mode 19 support.
                 function modeAvailable(index) {
                     return modes[index] <= 4 || Chiaki.settings.rtxVsrExtendedModes;
                 }
@@ -85,7 +86,7 @@ DialogView {
                     highlighted: rtxVsrCombo.highlightedIndex === index
                 }
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Installed nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
+                ToolTip.text: qsTr("HighBitrate Ultra: experimental NGX quality 19 request for clean, high-bitrate video. NVIDIA documents 19 for the Video Effects API; NGX support is unverified. The 1.8.2+ gate does not guarantee support.\nInstalled nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
             }
 
             Label {
