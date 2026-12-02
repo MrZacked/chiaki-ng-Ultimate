@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+build/
+results/
+results-vfx/
+fixtures/
+*.rgba
+*.log

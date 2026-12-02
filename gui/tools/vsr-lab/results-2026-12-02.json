@@ -1,0 +1,523 @@
+{
+  "date": "2026-12-02",
+  "hardware": "NVIDIA GeForce RTX5070, driver616.92, Windowsx64",
+  "runtime": {
+    "vfx_version": "1.3.0",
+    "nvngx_vsr_version": "1.8.3.0",
+    "nvngx_vsr_sha256": "0cc98643a76c05ca6d73ec81a898d545b18e5c080667d72854a1bfaebd56e1ed"
+  },
+  "scope": "9 variants from3 preselected24-frame Sintel segments;21 scoredframes each; correlated variants, short-motion/gray-only diagnostics, not gameplay or universal evidence",
+  "source": {
+    "attribution": "(c) copyright Blender Foundation | durian.blender.org",
+    "license": "CC BY3.0",
+    "license_url": "https://durian.blender.org/sharing/",
+    "frames_url": "https://media.xiph.org/sintel/sintel-4k-png/",
+    "selected_ranges": [
+      [
+        1000,
+        1023
+      ],
+      [
+        8000,
+        8023
+      ],
+      [
+        16000,
+        16023
+      ]
+    ],
+    "frames_per_clip": 24,
+    "warmup_real_frames": 3,
+    "scored_frames_per_clip": 21,
+    "temporal_pairs_per_clip": 20,
+    "fps": 24,
+    "crop_xywh": [
+      512,
+      8,
+      3072,
+      1728
+    ],
+    "reference_size": [
+      2560,
+      1440
+    ],
+    "input_size": [
+      1920,
+      1080
+    ],
+    "variants": [
+      "clean",
+      "HEVC CRF18",
+      "HEVC CRF28"
+    ]
+  },
+  "native_source_sha256": "24dfad1e83da357cbbc3832adb81c80c6cca627fb6d68ee4fa56ad136df1de45",
+  "probe_executable_sha256": "d0f1877b2aea6bf9e43149ccdcb997b859c03fd2f400c6d7a4157e498a9eb39f",
+  "source_manifest_sha256": "7791379c6b7ef5efa51e02bf4541ad4d9eed75ff870d2377afa31ae4b51370e3",
+  "motion_report_sha256": "b013d9e95def47e00dddc55b919c27711cd28da2816253b76fc47fc87e8be318",
+  "motion_summary": [
+    {
+      "setting": "q4-s1",
+      "clips": 9,
+      "vmaf_neg_cases": 9,
+      "full": {
+        "psnr_db": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 9
+        },
+        "ssim": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 9
+        },
+        "edge_mae": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 9
+        },
+        "temporal_mae": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 9
+        }
+      },
+      "roi": {
+        "psnr_db": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 27
+        },
+        "ssim": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 27
+        },
+        "edge_mae": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 27
+        },
+        "temporal_mae": {
+          "mean_delta": 0.0,
+          "worst_delta": 0.0,
+          "regressions": 0,
+          "count": 27
+        }
+      },
+      "vmaf_neg": {
+        "mean_delta": 0.0,
+        "worst_delta": 0.0,
+        "regressions": 0,
+        "count": 9
+      },
+      "gpu_median_of_case_medians_ms": 5.950016
+    },
+    {
+      "setting": "q4-s0p75",
+      "clips": 9,
+      "vmaf_neg_cases": 9,
+      "full": {
+        "psnr_db": {
+          "mean_delta": 0.7005816403047666,
+          "worst_delta": 0.1222763261929316,
+          "regressions": 0,
+          "count": 9
+        },
+        "ssim": {
+          "mean_delta": 0.004400671957671872,
+          "worst_delta": 0.0032761904761903216,
+          "regressions": 0,
+          "count": 9
+        },
+        "edge_mae": {
+          "mean_delta": -0.18316513354666214,
+          "worst_delta": -0.1396086975594042,
+          "regressions": 0,
+          "count": 9
+        },
+        "temporal_mae": {
+          "mean_delta": -0.18234812041859577,
+          "worst_delta": -0.09045922851562516,
+          "regressions": 0,
+          "count": 9
+        }
+      },
+      "roi": {
+        "psnr_db": {
+          "mean_delta": 0.7474202324178899,
+          "worst_delta": 0.10036830588632739,
+          "regressions": 0,
+          "count": 27
+        },
+        "ssim": {
+          "mean_delta": 0.00442879894179899,
+          "worst_delta": 0.0028477142857141757,
+          "regressions": 0,
+          "count": 27
+        },
+        "edge_mae": {
+          "mean_delta": -0.18391097653392527,
+          "worst_delta": -0.13123126497212,
+          "regressions": 0,
+          "count": 27
+        },
+        "temporal_mae": {
+          "mean_delta": -0.1815386175978879,
+          "worst_delta": -0.08624778199040017,
+          "regressions": 0,
+          "count": 27
+        }
+      },
+      "vmaf_neg": {
+        "mean_delta": 0.06324175661375067,
+        "worst_delta": -0.11870700000002898,
+        "regressions": 2,
+        "count": 9
+      },
+      "gpu_median_of_case_medians_ms": 5.954592
+    },
+    {
+      "setting": "q4-s0p5",
+      "clips": 9,
+      "vmaf_neg_cases": 9,
+      "full": {
+        "psnr_db": {
+          "mean_delta": 1.2115035881199776,
+          "worst_delta": 0.09565335193365598,
+          "regressions": 0,
+          "count": 9
+        },
+        "ssim": {
+          "mean_delta": 0.007059999999999967,
+          "worst_delta": 0.004066380952380655,
+          "regressions": 0,
+          "count": 9
+        },
+        "edge_mae": {
+          "mean_delta": -0.3424837472455537,
+          "worst_delta": -0.2690449170690682,
+          "regressions": 0,
+          "count": 9
+        },
+        "temporal_mae": {
+          "mean_delta": -0.3268608353226274,
+          "worst_delta": -0.14951005045572918,
+          "regressions": 0,
+          "count": 9
+        }
+      },
+      "roi": {
+        "psnr_db": {
+          "mean_delta": 1.3331352421347087,
+          "worst_delta": 0.049054862139847444,
+          "regressions": 0,
+          "count": 27
+        },
+        "ssim": {
+          "mean_delta": 0.00717697707231044,
+          "worst_delta": 0.002875142857142854,
+          "regressions": 0,
+          "count": 27
+        },
+        "edge_mae": {
+          "mean_delta": -0.3449387742508093,
+          "worst_delta": -0.2533306923043275,
+          "regressions": 0,
+          "count": 27
+        },
+        "temporal_mae": {
+          "mean_delta": -0.3266007343367034,
+          "worst_delta": -0.1425595352073119,
+          "regressions": 0,
+          "count": 27
+        }
+      },
+      "vmaf_neg": {
+        "mean_delta": -0.013281026455036087,
+        "worst_delta": -0.5243411904761928,
+        "regressions": 3,
+        "count": 9
+      },
+      "gpu_median_of_case_medians_ms": 6.127168
+    },
+    {
+      "setting": "q19-s1",
+      "clips": 9,
+      "vmaf_neg_cases": 9,
+      "full": {
+        "psnr_db": {
+          "mean_delta": 0.9365527554926195,
+          "worst_delta": -0.30134203608753296,
+          "regressions": 3,
+          "count": 9
+        },
+        "ssim": {
+          "mean_delta": 0.006364201058201038,
+          "worst_delta": 0.00038076190476188376,
+          "regressions": 0,
+          "count": 9
+        },
+        "edge_mae": {
+          "mean_delta": -0.3383560150012218,
+          "worst_delta": -0.256521282512572,
+          "regressions": 0,
+          "count": 9
+        },
+        "temporal_mae": {
+          "mean_delta": -0.32999724663628477,
+          "worst_delta": -0.09742826334635413,
+          "regressions": 0,
+          "count": 9
+        }
+      },
+      "roi": {
+        "psnr_db": {
+          "mean_delta": 1.1340773128308788,
+          "worst_delta": -0.4074463316339916,
+          "regressions": 10,
+          "count": 27
+        },
+        "ssim": {
+          "mean_delta": 0.006518550264550307,
+          "worst_delta": -0.0022364761904760666,
+          "regressions": 2,
+          "count": 27
+        },
+        "edge_mae": {
+          "mean_delta": -0.33953952848107316,
+          "worst_delta": -0.21805822597101265,
+          "regressions": 0,
+          "count": 27
+        },
+        "temporal_mae": {
+          "mean_delta": -0.33083990657292045,
+          "worst_delta": -0.0777307942708334,
+          "regressions": 0,
+          "count": 27
+        }
+      },
+      "vmaf_neg": {
+        "mean_delta": -0.08005594179894773,
+        "worst_delta": -0.8730681428571643,
+        "regressions": 5,
+        "count": 9
+      },
+      "gpu_median_of_case_medians_ms": 9.093888
+    },
+    {
+      "setting": "q3-s1",
+      "clips": 9,
+      "vmaf_neg_cases": 9,
+      "full": {
+        "psnr_db": {
+          "mean_delta": -0.2292684189251059,
+          "worst_delta": -1.0189757561287465,
+          "regressions": 7,
+          "count": 9
+        },
+        "ssim": {
+          "mean_delta": 0.0011563862433862464,
+          "worst_delta": -0.0010841428571429779,
+          "regressions": 3,
+          "count": 9
+        },
+        "edge_mae": {
+          "mean_delta": -0.014526514635192587,
+          "worst_delta": 0.10033161286608538,
+          "regressions": 3,
+          "count": 9
+        },
+        "temporal_mae": {
+          "mean_delta": -0.04777283769772383,
+          "worst_delta": 0.10057158745659711,
+          "regressions": 1,
+          "count": 9
+        }
+      },
+      "roi": {
+        "psnr_db": {
+          "mean_delta": -0.21125889006931317,
+          "worst_delta": -1.1012064282323237,
+          "regressions": 20,
+          "count": 27
+        },
+        "ssim": {
+          "mean_delta": 0.0014314920634920566,
+          "worst_delta": -0.003657857142857157,
+          "regressions": 5,
+          "count": 27
+        },
+        "edge_mae": {
+          "mean_delta": -0.02658005846914037,
+          "worst_delta": 0.11268557068295137,
+          "regressions": 10,
+          "count": 27
+        },
+        "temporal_mae": {
+          "mean_delta": -0.057212721363622605,
+          "worst_delta": 0.11159472496680967,
+          "regressions": 4,
+          "count": 27
+        }
+      },
+      "vmaf_neg": {
+        "mean_delta": -0.07501816402117356,
+        "worst_delta": -0.41434895238097624,
+        "regressions": 6,
+        "count": 9
+      },
+      "gpu_median_of_case_medians_ms": 4.525376
+    }
+  ],
+  "still_summary": [
+    {
+      "quality": 4,
+      "strength": 0,
+      "cases": 9,
+      "whole_psnr_regressions": 4,
+      "whole_ssim_regressions": 4,
+      "mean_psnr_delta_db": -0.04214750107049999,
+      "worst_psnr_delta_db": -0.9325290912989885,
+      "roi_psnr_regressions": 14,
+      "roi_ssim_regressions": 17,
+      "roi_edge_regressions": 6,
+      "worst_roi_psnr_delta_db": -1.6522762384721972
+    },
+    {
+      "quality": 4,
+      "strength": 0.25,
+      "cases": 9,
+      "whole_psnr_regressions": 3,
+      "whole_ssim_regressions": 3,
+      "mean_psnr_delta_db": 0.31829799780957657,
+      "worst_psnr_delta_db": -0.2015592077849675,
+      "roi_psnr_regressions": 8,
+      "roi_ssim_regressions": 9,
+      "roi_edge_regressions": 4,
+      "worst_roi_psnr_delta_db": -0.726921470376297
+    },
+    {
+      "quality": 4,
+      "strength": 0.5,
+      "cases": 9,
+      "whole_psnr_regressions": 0,
+      "whole_ssim_regressions": 0,
+      "mean_psnr_delta_db": 0.43054287259021407,
+      "worst_psnr_delta_db": 0.09189818453675969,
+      "roi_psnr_regressions": 6,
+      "roi_ssim_regressions": 3,
+      "roi_edge_regressions": 0,
+      "worst_roi_psnr_delta_db": -0.08694334612896171
+    },
+    {
+      "quality": 4,
+      "strength": 0.75,
+      "cases": 9,
+      "whole_psnr_regressions": 0,
+      "whole_ssim_regressions": 0,
+      "mean_psnr_delta_db": 0.3148605275136581,
+      "worst_psnr_delta_db": 0.09360067832218277,
+      "roi_psnr_regressions": 0,
+      "roi_ssim_regressions": 0,
+      "roi_edge_regressions": 0,
+      "worst_roi_psnr_delta_db": 0.0030217544020416653
+    },
+    {
+      "quality": 4,
+      "strength": 1,
+      "cases": 9,
+      "whole_psnr_regressions": 0,
+      "whole_ssim_regressions": 0,
+      "mean_psnr_delta_db": 0.0,
+      "worst_psnr_delta_db": 0.0,
+      "roi_psnr_regressions": 0,
+      "roi_ssim_regressions": 0,
+      "roi_edge_regressions": 0,
+      "worst_roi_psnr_delta_db": 0.0
+    },
+    {
+      "quality": 19,
+      "strength": 0,
+      "cases": 9,
+      "whole_psnr_regressions": 4,
+      "whole_ssim_regressions": 4,
+      "mean_psnr_delta_db": -0.04214750107049999,
+      "worst_psnr_delta_db": -0.9325290912989885,
+      "roi_psnr_regressions": 14,
+      "roi_ssim_regressions": 17,
+      "roi_edge_regressions": 6,
+      "worst_roi_psnr_delta_db": -1.6522762384721972
+    },
+    {
+      "quality": 19,
+      "strength": 0.25,
+      "cases": 9,
+      "whole_psnr_regressions": 3,
+      "whole_ssim_regressions": 4,
+      "mean_psnr_delta_db": 0.2371672972384952,
+      "worst_psnr_delta_db": -0.5062026421275903,
+      "roi_psnr_regressions": 13,
+      "roi_ssim_regressions": 12,
+      "roi_edge_regressions": 7,
+      "worst_roi_psnr_delta_db": -1.0866829618593705
+    },
+    {
+      "quality": 19,
+      "strength": 0.5,
+      "cases": 9,
+      "whole_psnr_regressions": 3,
+      "whole_ssim_regressions": 4,
+      "mean_psnr_delta_db": 0.240952269300572,
+      "worst_psnr_delta_db": -0.36795124325516326,
+      "roi_psnr_regressions": 14,
+      "roi_ssim_regressions": 12,
+      "roi_edge_regressions": 8,
+      "worst_roi_psnr_delta_db": -0.7779791008946972
+    },
+    {
+      "quality": 19,
+      "strength": 0.75,
+      "cases": 9,
+      "whole_psnr_regressions": 5,
+      "whole_ssim_regressions": 4,
+      "mean_psnr_delta_db": 0.016364056538295004,
+      "worst_psnr_delta_db": -0.413141001629441,
+      "roi_psnr_regressions": 15,
+      "roi_ssim_regressions": 17,
+      "roi_edge_regressions": 15,
+      "worst_roi_psnr_delta_db": -0.9663975931304023
+    },
+    {
+      "quality": 19,
+      "strength": 1,
+      "cases": 9,
+      "whole_psnr_regressions": 8,
+      "whole_ssim_regressions": 6,
+      "mean_psnr_delta_db": -0.3744478561472945,
+      "worst_psnr_delta_db": -0.7099452210967598,
+      "roi_psnr_regressions": 24,
+      "roi_ssim_regressions": 20,
+      "roi_edge_regressions": 18,
+      "worst_roi_psnr_delta_db": -1.4288838232461671
+    }
+  ],
+  "still_endpoint_matches": 18,
+  "still_cases": 9,
+  "cautions": [
+    "Three short animated scenes with correlated codec variants; no actual gameplay or universal-quality claim.",
+    "75percent selected using initial procedural stills; motion clips were selected before their scoring.",
+    "PSNR/SSIM and gray-only VMAF NEG have different goals; no perceptual dominance established.",
+    "Temporal residual derivative is unwarped reconstruction error, not pure flicker.",
+    "Timing excludes upload/readback, decoding, display and production interop; clocks/background load uncontrolled.",
+    "Application VFX backend, production fallback and live streaming are not implemented/tested by this lab.",
+    "Released desktop application is unchanged."
+  ]
+}
