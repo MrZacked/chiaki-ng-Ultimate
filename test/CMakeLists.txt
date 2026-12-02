@@ -17,6 +17,7 @@ set(CHIAKI_UNIT_SOURCES
 				seqnum.c
 				keystate.c
 				feedback.c
+				feedbacksender.c
 				reorderqueue.c
 				fec.c
 				test_log.c
