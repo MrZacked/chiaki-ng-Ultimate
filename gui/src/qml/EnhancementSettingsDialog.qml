@@ -86,7 +86,7 @@ DialogView {
                     highlighted: rtxVsrCombo.highlightedIndex === index
                 }
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("HighBitrate Ultra: experimental NGX quality 19 request for clean, high-bitrate video. NVIDIA documents 19 for the Video Effects API; NGX support is unverified. The 1.8.2+ gate does not guarantee support.\nInstalled nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
+                ToolTip.text: qsTr("For compressed Remote Play video, start with Upscale High or Ultra. Compare distant detail and text in the same scene.\nHighBitrate Ultra is an experimental quality 19 request for clean input, not a higher tier of Upscale Ultra; it can look worse on compressed video. NGX model identity is unverified.\nStreaming modes are documented for processing before re-encoding. Extended modes use the 1.8.2+ DLL gate without guaranteeing support.\nReduce RCAS if edges look harsh. VSR does not change the game's draw distance.\nInstalled nvngx_vsr.dll: %1").arg(Chiaki.settings.rtxVsrDllVersion.length ? Chiaki.settings.rtxVsrDllVersion : qsTr("not found"))
             }
 
             Label {

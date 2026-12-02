@@ -371,6 +371,18 @@ int main(int argc, char **argv)
     check(panel->property("tab").toInt() == 1 && row() == 0, "Tab: Eye Candy, first row (RTX Video Super Resolution)");
     key(Qt::Key_Right);
     check(S.vsr_quality == 1, "RTX VSR: Off -> Upscale Low");
+    S.vsr_quality = 19;
+    emit S.changed();
+    settle();
+    key(Qt::Key_Right);
+    check(S.vsr_quality == 21, "RTX VSR: stored HighBitrate Ultra steps to Streaming Medium, not Upscale Low");
+    key(Qt::Key_Left);
+    check(S.vsr_quality == 19, "RTX VSR: Streaming Medium steps back to HighBitrate Ultra");
+    key(Qt::Key_Left);
+    check(S.vsr_quality == 11, "RTX VSR: HighBitrate Ultra steps back to Artifact Reduction Ultra");
+    S.vsr_quality = 1;
+    emit S.changed();
+    settle();
     key(Qt::Key_Down);
     key(Qt::Key_Right);
     check(S.fg_cleanup == 1, "Generated frame clean-up: Protect HUD and text");
