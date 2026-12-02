@@ -152,7 +152,7 @@ void printModules()
 static int usage()
 {
     std::fputs("Usage: vfx-strength-probe --runtime DIR --input RGBA8 --output RGBA8 "
-               "[--quality 4|19 --strength 0..1 --width W --height H --out-width W --out-height H --warmup N --frames N]\n", stderr);
+               "[--quality 1..4|19 --strength 0..1 --width W --height H --out-width W --out-height H --warmup N --frames N --sequence N]\n", stderr);
     return 64;
 }
 
@@ -166,7 +166,7 @@ static DWORD WINAPI watchdog(void *)
 
 int wmain(int argc, wchar_t **argv)
 {
-    unsigned quality = 4, width = 640, height = 360, outWidth = 1280, outHeight = 720, warmup = 3, frames = 10;
+    unsigned quality = 4, width = 640, height = 360, outWidth = 1280, outHeight = 720, warmup = 3, frames = 10, sequence = 0;
     float strength = 1;
     std::filesystem::path input, output, runtime;
     for (int i = 1; i < argc; i++) {
@@ -189,23 +189,28 @@ int wmain(int argc, wchar_t **argv)
                 else if (key == L"--out-height") outHeight = parsed;
                 else if (key == L"--warmup") warmup = parsed;
                 else if (key == L"--frames") frames = parsed;
+                else if (key == L"--sequence") sequence = parsed;
                 else return usage();
             }
             if (end == value || !end || *end) return usage();
         }
     }
     if (input.empty() || output.empty() || runtime.empty() ||
-        (quality != 4 && quality != 19) || !std::isfinite(strength) || strength < 0 || strength > 1 ||
+        !((quality >= 1 && quality <= 4) || quality == 19) || !std::isfinite(strength) || strength < 0 || strength > 1 ||
         width < 1 || height < 1 || outWidth < width || outHeight < height || width > 4096 || height > 4096 ||
-        outWidth > 8192 || outHeight > 8192 || frames < 1 || frames > 1000 || warmup > 100) return usage();
+        outWidth > 8192 || outHeight > 8192 || frames < 1 || frames > 1000 || warmup > 100 || sequence > 1000) return usage();
+    if (sequence) {
+        if (sequence <= warmup) return usage();
+        frames = sequence - warmup;
+    }
     std::error_code pathError;
     if (std::filesystem::equivalent(input, output, pathError)) return usage();
     std::vector<unsigned char> source(size_t(width) * height * 4), result(size_t(outWidth) * outHeight * 4);
-    {
-        std::ifstream file(input, std::ios::binary | std::ios::ate);
-        if (!file || file.tellg() != std::streamoff(source.size())) { std::puts("Input must be exact packed RGBA8 size"); return 2; }
-        file.seekg(0); file.read(reinterpret_cast<char *>(source.data()), source.size()); if (!file) return 2;
+    std::ifstream inputFile(input, std::ios::binary | std::ios::ate);
+    if (!inputFile || inputFile.tellg() != std::streamoff(source.size() * (sequence ? sequence : 1))) {
+        std::puts("Input must be exact packed RGBA8 frame or sequence size"); return 2;
     }
+    inputFile.seekg(0); inputFile.read(reinterpret_cast<char *>(source.data()), source.size()); if (!inputFile) return 2;
     HANDLE guard = CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr);
     if (!guard) return 3;
     CloseHandle(guard);
@@ -235,7 +240,22 @@ int wmain(int argc, wchar_t **argv)
     CUevent begin = nullptr, end = nullptr;
     if (!a.cudaOk(a.cuEventCreate(&begin, 0), "cuEventCreate begin") || !a.cudaOk(a.cuEventCreate(&end, 0), "cuEventCreate end")) return 8;
     std::vector<double> gpuTimes, hostTimes;
+    std::ofstream sequenceFile;
+    if (sequence) {
+        sequenceFile.open(output, std::ios::binary);
+        if (!sequenceFile) return 9;
+    }
     for (unsigned frame = 0; frame < warmup + frames; frame++) {
+        // Preserve one effect while processing every picture in order. Initial
+        // real pictures warm the effect; only later pictures contribute timings.
+        // Transfers are outside the GPU timing interval.
+        if (sequence) {
+            if (frame > 0) {
+                inputFile.read(reinterpret_cast<char *>(source.data()), source.size());
+                if (!inputFile) return 2;
+            }
+            if (!a.cudaOk(a.cuMemcpyHtoD(src, source.data(), source.size()), "cuMemcpyHtoD sequence")) return 5;
+        }
         const auto beginStatus = a.cuEventRecord(begin, stream);
         if (beginStatus != 0) { a.cudaOk(beginStatus, "cuEventRecord begin"); return 8; }
         const auto started = std::chrono::steady_clock::now();
@@ -248,9 +268,19 @@ int wmain(int argc, wchar_t **argv)
         if (!a.cudaOk(a.cuEventElapsedTime(&gpuMs, begin, end), "cuEventElapsedTime")) return 8;
         std::printf("SAMPLE frame=%u warmup=%u gpuMs=%.6f synchronizedHostMs=%.6f\n", frame, frame < warmup, gpuMs, hostMs);
         if (frame >= warmup) { gpuTimes.push_back(gpuMs); hostTimes.push_back(hostMs); }
+        if (sequence) {
+            if (!a.cudaOk(a.cuMemcpyDtoH(result.data(), dst, result.size()), "cuMemcpyDtoH sequence")) return 9;
+            sequenceFile.write(reinterpret_cast<const char *>(result.data()), result.size());
+            if (!sequenceFile) return 9;
+        }
     }
-    if (!a.cudaOk(a.cuMemcpyDtoH(result.data(), dst, result.size()), "cuMemcpyDtoH")) return 9;
-    std::ofstream file(output, std::ios::binary); file.write(reinterpret_cast<const char *>(result.data()), result.size()); file.close(); if (!file) return 9;
+    if (sequence) {
+        sequenceFile.close();
+        if (!sequenceFile) return 9;
+    } else {
+        if (!a.cudaOk(a.cuMemcpyDtoH(result.data(), dst, result.size()), "cuMemcpyDtoH")) return 9;
+        std::ofstream file(output, std::ios::binary); file.write(reinterpret_cast<const char *>(result.data()), result.size()); file.close(); if (!file) return 9;
+    }
     uint64_t hash = 14695981039346656037ull;
     for (auto b : result) hash = (hash ^ b) * 1099511628211ull;
     effective = -1; effectiveQuality = 0;
@@ -261,6 +291,8 @@ int wmain(int argc, wchar_t **argv)
     auto p95 = [](const std::vector<double> &v) { return v[size_t(std::ceil(.95 * v.size())) - 1]; };
     std::printf("RESULT quality=%u strength=%.8f effectiveStrengthStatus=%d effectiveStrength=%.8f effectiveQualityStatus=%d effectiveQuality=%u samples=%zu gpuMedianMs=%.6f gpuP95Ms=%.6f hostMedianMs=%.6f hostP95Ms=%.6f outputBytes=%zu fnv1a=%016llx\n", quality, strength, int(finalStrength), effective, int(finalQuality), effectiveQuality, gpuTimes.size(), median(gpuTimes), p95(gpuTimes), median(hostTimes), p95(hostTimes), result.size(), static_cast<unsigned long long>(hash));
     printModules();
+    std::printf("SEQUENCE frames=%u outputBytes=%llu warmup=%u timingExcludesTransfers=1\n", sequence,
+                static_cast<unsigned long long>(result.size()) * (sequence ? sequence : 1), warmup);
     a.NvVFX_DestroyEffect(effect); a.NvCVImage_Destroy(inImage); a.NvCVImage_Destroy(outImage);
     a.cuEventDestroy(begin); a.cuEventDestroy(end); a.cuMemFree(src); a.cuMemFree(dst); a.cuStreamDestroy(stream);
     CUcontext previous = nullptr; a.cuCtxPopCurrent(&previous); a.cuDevicePrimaryCtxRelease(device);
