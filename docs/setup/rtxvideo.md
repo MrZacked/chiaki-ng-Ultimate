@@ -23,7 +23,7 @@ it on your system rather than assuming a fixed processing or latency budget.
 | Upscale Low … Ultra | AI upscaling when the window is larger than the stream | any (RTX Video SDK 1.1 ships 1.6.0) |
 | Artifact Reduction Low … Ultra | removes compression blocking and banding at stream resolution; libplacebo scales afterwards | 1.8.2 or newer (NVIDIA VFX SDK 1.2+) |
 | HighBitrate Ultra (experimental), quality 19 | requests high-bitrate upscaling through NGX; actual model selection is unverified | existing 1.8.2+ UI gate only; no documented NGX guarantee |
-| Streaming Medium / Ultra | upscaling plus artifact cleanup tuned for compressed streams, RTX 30 series or newer | 1.8.3 or newer (NVIDIA VFX SDK 1.3+) |
+| Streaming Medium / Ultra | experimental requests for clean input before re-encoding; NVIDIA does not recommend these for post-encode upscaling such as Remote Play; RTX 30 series or newer | 1.8.3 or newer (NVIDIA VFX SDK 1.3+) |
 
 chiaki-ng reads the version of the installed `nvngx_vsr.dll` at startup. With a
 DLL older than 1.8.2 the Artifact Reduction and Streaming entries are greyed out
@@ -80,6 +80,39 @@ The log tells you what happened:
 When VSR is active it replaces the spatial upscaler of the selected video preset
 (FSR / FSRCNNX); everything else (color mapping, frame mixer, display target) still
 applies.
+
+### Comparing distant detail
+
+For compressed Remote Play video, start with **Upscale High or Ultra**. NVIDIA's
+[mode guidance](https://docs.nvidia.com/maxine/vfx/latest/Filters/VideoSuperResolution.html#choosing-a-vsr-mode)
+recommends standard upscaling for compressed sources. Its
+[Python API reference](https://docs.nvidia.com/maxine/vfx-python/latest/api.html#nvvfx.VideoSuperRes.QualityLevel)
+explains that high-bitrate modes skip artifact suppression to preserve already-clean
+detail. A higher numeric mode is not a higher quality tier for every source.
+
+Use a stationary game view containing foliage, distant geometry and small text:
+
+1. Keep the stream resolution, codec, requested bitrate and window size unchanged.
+   Make the window larger than the source so the upscaling modes can run.
+2. Turn **Neural Rendering off** and set **RCAS to 0** for the initial comparison.
+   Neural Rendering can change the image before VSR even when its upscaling does
+   not run. Enabling its upscaling checkbox alone does not prove it is active;
+   the requested output size and runtime capabilities also matter.
+3. Compare VSR off, Upscale Ultra (4), and HighBitrate Ultra (19). Check the
+   enhancement status: an active mode has a GPU time when available; idle,
+   unsupported or bypassed modes are not an active VSR comparison. Successful
+   neural upscaling bypasses VSR and is now identified in that status.
+4. Choose the result that preserves the scene best, then increase RCAS gradually
+   if needed. Strong sharpening can exaggerate compression edges and halos;
+   sharpening strength alone does not establish recovered detail. Re-enable
+   Neural Rendering separately to assess its effect.
+
+VSR cannot increase the game's actual draw distance or prevent engine LOD changes.
+If objects visibly appear as the camera approaches them, compare with the PS5's
+direct display and the game's graphics modes. If objects remain present but look
+soft or blocky, compare the stream and processing settings above. A requested
+bitrate is not proof of the encoder's delivered bitrate or clean input. No
+gameplay image-quality improvement is claimed without a controlled comparison.
 
 ## Recorded local GPU checks (2026-12-01)
 
