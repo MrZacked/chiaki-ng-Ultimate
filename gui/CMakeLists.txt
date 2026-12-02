@@ -8,6 +8,18 @@ if(APPLE)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Concurrent Svg Qml Quick Widgets)
+
+find_package(Git QUIET)
+set(CHIAKI_BUILD_COMMIT "unknown")
+if(GIT_FOUND)
+	execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=8 HEAD
+		WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+		OUTPUT_VARIABLE CHIAKI_BUILD_COMMIT
+		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(NOT CHIAKI_BUILD_COMMIT)
+	set(CHIAKI_BUILD_COMMIT "unknown")
+endif()
 if(Qt6_VERSION VERSION_GREATER_EQUAL "6.10.0")
 	find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
@@ -111,6 +123,7 @@ add_executable(chiaki WIN32
 		${RESOURCE_FILES}
 		${SOURCE_FILES}
 )
+target_compile_definitions(chiaki PRIVATE CHIAKI_BUILD_COMMIT="${CHIAKI_BUILD_COMMIT}")
 target_include_directories(chiaki PRIVATE include)
 
 add_library(placebo-libav-impl src/libav_impl.c)

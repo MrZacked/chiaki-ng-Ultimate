@@ -262,6 +262,13 @@ jobs:
         run: |
           cmake --build build --config Release --clean-first --target chiaki
 
+      - name: Build and run core regression tests
+        run: |
+          cmake --build build --config Release --target chiaki-unit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "${{ github.workspace }}\${{ env.dep_folder }}\bin;${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin;$env:PATH"
+          ctest --test-dir build --build-config Release --output-on-failure
+
       # Console test of the frame generation backends (gui/tools/fgdx12test.cpp); a failure here
       # must not stop the application package.
       - name: Build the frame generation test tool
@@ -271,7 +278,6 @@ jobs:
 
       # Console test of the DLSS 5 panel (gui/tools/nrpaneltest.cpp), no stream needed.
       - name: Build the DLSS 5 panel test tool
-        continue-on-error: true
         run: |
           cmake --build build --config Release --target chiaki-nrpaneltest
 

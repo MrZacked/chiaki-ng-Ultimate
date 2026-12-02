@@ -33,12 +33,13 @@ Rectangle {
     readonly property var candyRows: [rowVsr, rowCleanup, rowStatsStyle, rowStatsPosition, rowBorder]
     readonly property var rows: tab === 0 ? rtxRows : candyRows
     readonly property var presetNames: [qsTr("Default"), qsTr("Natural"), qsTr("Cinematic")]
-    // NGX VSR.QualityLevel per entry; Artifact Reduction / Streaming need nvngx_vsr.dll 1.8.2+.
-    readonly property var vsrModes: Chiaki.settings.rtxVsrExtendedModes ? [0, 1, 2, 3, 4, 8, 9, 10, 11, 21, 23] : [0, 1, 2, 3, 4]
+    // The extended DLL gate permits experimental requests; it does not prove model support.
+    readonly property var vsrModes: Chiaki.settings.rtxVsrExtendedModes ? [0, 1, 2, 3, 4, 8, 9, 10, 11, 19, 21, 23] : [0, 1, 2, 3, 4]
     readonly property var vsrNames: {
         const all = [qsTr("Off"), qsTr("Upscale Low"), qsTr("Upscale Medium"), qsTr("Upscale High"), qsTr("Upscale Ultra"),
             qsTr("Artifact Reduction Low"), qsTr("Artifact Reduction Medium"), qsTr("Artifact Reduction High"),
-            qsTr("Artifact Reduction Ultra"), qsTr("Streaming Medium"), qsTr("Streaming Ultra")];
+            qsTr("Artifact Reduction Ultra"), qsTr("HighBitrate Ultra (experimental)"),
+            qsTr("Streaming Medium"), qsTr("Streaming Ultra")];
         return all.slice(0, vsrModes.length);
     }
     // The frame generation backend the Frame generation row turns on again (NVIDIA DLSS FG; on

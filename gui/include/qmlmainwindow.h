@@ -370,7 +370,8 @@ private:
     double display_fps = 0.0;
     qint64 fps_sample_us = 0;
     // Written by the render thread, shown in the stats overlay.
-    // Configured RTX VSR mode (0 = off) and its state: 1 active, 2 idle, 3 mode unsupported.
+    // Configured RTX VSR mode (0 = off) and its state: 1 active, 2 idle,
+    // 3 mode unsupported, 4 bypassed by neural upscaling.
     QAtomicInteger<int> vsr_status_quality = 0;
     // RCAS sharpening strength in use (0 = off), for the stats overlay.
     QAtomicInteger<int> rcas_status_strength = 0;

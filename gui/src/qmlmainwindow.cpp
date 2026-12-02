@@ -5558,6 +5558,9 @@ renderer_backend_ready:
             case 3:
                 part += tr(": not supported (DLL/GPU)");
                 break;
+            case 4:
+                part += tr(": bypassed (neural upscaling)");
+                break;
             default:
                 part += tr(": idle");
                 break;
@@ -8328,7 +8331,8 @@ void QmlMainWindow::render()
     if (!fg_override) {
         const bool vsr_wanted = rtx_vsr && rtx_vsr_quality > 0 && nvidia_card && stream_active;
         vsr_status_quality.storeRelaxed(vsr_wanted ? rtx_vsr_quality : 0);
-        vsr_status_state.storeRelaxed(vsr_applied ? 1 : (vsr_wanted && rtx_vsr->modeFailed(rtx_vsr_quality) ? 3 : 2));
+        vsr_status_state.storeRelaxed(vsr_applied ? 1 : vsr_wanted && nr_upscaled ? 4
+            : vsr_wanted && rtx_vsr->modeFailed(rtx_vsr_quality) ? 3 : 2);
     }
     const struct pl_frame_mix *render_frame_mix = vsr_applied ? &vsr_frame_mix : &frame_mix;
 
