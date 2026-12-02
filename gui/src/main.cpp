@@ -78,7 +78,7 @@ int real_main(int argc, char *argv[])
 
 	QGuiApplication::setOrganizationName("Chiaki");
 	QGuiApplication::setApplicationName("Chiaki");
-	QGuiApplication::setApplicationVersion(CHIAKI_VERSION);
+	QGuiApplication::setApplicationVersion(QStringLiteral(CHIAKI_VERSION " (" CHIAKI_BUILD_COMMIT ")"));
 	QGuiApplication::setApplicationDisplayName("chiaki-ng");
 #if defined(Q_OS_MACOS)
 	qputenv("QT_MTL_NO_TRANSACTION", "1");
