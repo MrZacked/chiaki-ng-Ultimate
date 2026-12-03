@@ -70,6 +70,8 @@ set(SOURCE_FILES
 	src/ngxcore.cpp
 	include/rtxvsr.h
 	src/rtxvsr.cpp
+	include/vfxvsr.h
+	src/vfxvsr.cpp
 	include/neuralrender.h
 	include/neuralrendertuning.h
 	src/neuralrender.cpp
@@ -168,7 +170,7 @@ if(CHIAKI_ENABLE_NGX)
 	# Console test of the frame generation backends and of neural rendering on synthetic frames
 	# (tools/fgdx12test.cpp). Not built by default: --target chiaki-fgdx12test.
 	add_executable(chiaki-fgdx12test EXCLUDE_FROM_ALL tools/fgdx12test.cpp
-		src/framegen.cpp src/flowfg.cpp src/fgfixup.cpp src/vfg.cpp src/vkguard.c src/ngxcore.cpp src/rtxvsr.cpp src/dx12fg.cpp
+		src/framegen.cpp src/flowfg.cpp src/fgfixup.cpp src/vfg.cpp src/vfxvsr.cpp src/vkguard.c src/ngxcore.cpp src/rtxvsr.cpp src/dx12fg.cpp
 		src/neuralrender.cpp)
 	# The same include directories as the application (Vulkan and libplacebo headers come from there).
 	target_include_directories(chiaki-fgdx12test PRIVATE include "${CHIAKI_NGX_SDK_DIR}/include"

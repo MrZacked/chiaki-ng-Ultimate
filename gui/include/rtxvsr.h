@@ -17,7 +17,10 @@
 class RtxVsr
 {
 public:
+    enum class Backend { None, Ngx, Vfx };
     static bool compiledIn();
+    // Runtime files are present; adapter/API capability is checked lazily.
+    static bool strengthAvailable();
 
     // RTX VSR modes, passed to NGX as VSR.QualityLevel. 1-4 upscale (any
     // nvngx_vsr.dll); the artifact reduction (8-11, output at input size) and
@@ -61,6 +64,10 @@ public:
     bool modeFailed(int quality) const;
     // Average GPU time of the VSR evaluation in milliseconds (0 if unknown).
     float gpuTimeMs() const;
+    Backend backend() const;
+    int effectiveStrength() const;
+    // The requested strength was unavailable and NGX ran at full strength.
+    bool strengthFallback() const;
 
     // Waits for in-flight work and releases every Vulkan/NGX resource. Must be
     // called before the pl_vulkan device is destroyed.
@@ -70,9 +77,11 @@ public:
     // modes that keep the resolution). On success `out_frame` describes an RGB
     // texture owned by this object, valid at least until `process` is called
     // for more distinct frames than the internal cache holds. `quality` is one
-    // of the modes accepted by isValidQuality().
+    // of the modes accepted by isValidQuality(). Strength100 retains NGX;
+    // lower values request the documented VFX Strength API for modes1–4/19.
+    // Missing/failed VFX falls back to NGX100 and strengthFallback() reports it.
     bool process(const struct pl_frame *src, uint64_t signature,
-                 int out_w, int out_h, int quality,
+                 int out_w, int out_h, int quality, int strength,
                  struct pl_frame *out_frame, uint64_t *out_signature);
 
 private:
