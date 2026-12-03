@@ -103,6 +103,7 @@ class QmlSettings : public QObject
 	Q_PROPERTY(int placeboFrameMixer READ placeboFrameMixer WRITE setPlaceboFrameMixer NOTIFY placeboFrameMixerChanged)
 	Q_PROPERTY(bool directFrameMapping READ directFrameMapping WRITE setDirectFrameMapping NOTIFY directFrameMappingChanged)
 	Q_PROPERTY(int rtxVsrQuality READ rtxVsrQuality WRITE setRtxVsrQuality NOTIFY rtxVsrQualityChanged)
+	Q_PROPERTY(int rtxVsrStrength READ rtxVsrStrength WRITE setRtxVsrStrength NOTIFY rtxVsrStrengthChanged)
 	Q_PROPERTY(bool rtxVsrSupported READ rtxVsrSupported CONSTANT)
 	Q_PROPERTY(bool rtxVsrExtendedModes READ rtxVsrExtendedModes CONSTANT)
 	Q_PROPERTY(QString rtxVsrDllVersion READ rtxVsrDllVersion CONSTANT)
@@ -381,6 +382,8 @@ public:
     void setDirectFrameMapping(bool enabled);
     int rtxVsrQuality() const;
     void setRtxVsrQuality(int quality);
+    int rtxVsrStrength() const;
+    void setRtxVsrStrength(int strength);
     Q_INVOKABLE void toggleRtxVsr();
     Q_INVOKABLE void toggleFrameGen();
     bool rtxVsrSupported() const;
@@ -799,6 +802,7 @@ signals:
     void placeboFrameMixerChanged();
     void directFrameMappingChanged();
     void rtxVsrQualityChanged();
+    void rtxVsrStrengthChanged();
     void neuralRenderChanged();
     void neuralRenderTuningChanged();
     void frameGenBackendChanged();

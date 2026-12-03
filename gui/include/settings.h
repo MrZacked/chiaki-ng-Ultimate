@@ -544,6 +544,10 @@ class Settings : public QObject
 			return q ? q : 4;
 		}
 		static int ValidRtxVsrQuality(int q) { return ((q >= 1 && q <= 4) || (q >= 8 && q <= 11) || q == 19 || q == 21 || q == 23) ? q : 0; }
+		// 100 preserves the existing NGX path. Lower values request the optional
+		// Video Effects backend; unsupported requests fall back visibly to NGX.
+		int GetRtxVsrStrength() const { return qBound(0, settings.value("settings/rtx_vsr_strength", 100).toInt(), 100); }
+		void SetRtxVsrStrength(int strength) { settings.setValue("settings/rtx_vsr_strength", qBound(0, strength, 100)); }
 		// Frame generation backend: 0 = off, 1 = DLSS Frame Generation, 2 = FSR 3.1 Frame Generation,
 		// 3 = Flow (chiaki-ng's own, any GPU / OS), 4 = NVIDIA VFG (Windows), 5 = DLSS Frame Generation
 		// through NGX D3D12 (FrameGen::Backend::Dlss12)

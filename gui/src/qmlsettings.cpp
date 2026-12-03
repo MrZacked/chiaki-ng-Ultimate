@@ -1052,6 +1052,20 @@ void QmlSettings::toggleRtxVsr()
     setRtxVsrQuality(quality);
 }
 
+int QmlSettings::rtxVsrStrength() const
+{
+    return settings->GetRtxVsrStrength();
+}
+
+void QmlSettings::setRtxVsrStrength(int strength)
+{
+    strength = qBound(0, strength, 100);
+    if (strength == settings->GetRtxVsrStrength())
+        return;
+    settings->SetRtxVsrStrength(strength);
+    emit rtxVsrStrengthChanged();
+}
+
 void QmlSettings::toggleFrameGen()
 {
     if (settings->GetFrameGenBackend()) {
