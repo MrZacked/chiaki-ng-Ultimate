@@ -611,7 +611,7 @@ Rectangle {
             enabled: (Chiaki.settings.rtxVsrQuality >= 1 && Chiaki.settings.rtxVsrQuality <= 4) || Chiaki.settings.rtxVsrQuality === 19
             selected: panel.tab === 1 && panel.currentRow === 1
             onActivated: panel.select(rowVsrStrength)
-            label: qsTr("VSR strength (VFX below 100%)")
+            label: qsTr("VSR strength")
             kind: 1
             from: 0
             to: 100
