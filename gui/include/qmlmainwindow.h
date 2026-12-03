@@ -383,6 +383,9 @@ private:
     // RCAS sharpening strength in use (0 = off), for the stats overlay.
     QAtomicInteger<int> rcas_status_strength = 0;
     QAtomicInteger<int> vsr_status_state = 0;
+    QAtomicInteger<int> vsr_status_backend = 0;
+    QAtomicInteger<int> vsr_status_strength = 100;
+    QAtomicInteger<int> vsr_status_strength_fallback = 0;
     // Configured frame generation backend (0 = off), active multiplier (0 =
     // inactive) and why it is inactive: 1 needs Direct Mapping, 2 unavailable.
     QAtomicInteger<int> fg_status_backend = 0;

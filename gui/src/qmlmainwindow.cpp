@@ -5582,9 +5582,15 @@ renderer_backend_ready:
         }
         const int vsr_quality = vsr_status_quality.loadRelaxed();
         if (RtxVsr::isValidQuality(vsr_quality) && rtx_vsr) {
-            QString part = QStringLiteral("RTX VSR %1").arg(QLatin1String(RtxVsr::qualityName(vsr_quality)));
+            const bool using_vfx = vsr_status_backend.loadRelaxed() == static_cast<int>(RtxVsr::Backend::Vfx);
+            const char *name = using_vfx && vsr_quality == 19 ? "HighBitrate Ultra" : RtxVsr::qualityName(vsr_quality);
+            QString part = QStringLiteral("RTX VSR %1").arg(QLatin1String(name));
             switch (vsr_status_state.loadRelaxed()) {
             case 1:
+                part += using_vfx
+                    ? tr(" VFX %1%").arg(vsr_status_strength.loadRelaxed()) : QStringLiteral(" NGX");
+                if (vsr_status_strength_fallback.loadRelaxed())
+                    part += tr(" (strength unavailable; 100%)");
                 if (rtx_vsr->gpuTimeMs() > 0.0f)
                     part += QStringLiteral(" %1 ms").arg(rtx_vsr->gpuTimeMs(), 0, 'f', 1);
                 break;
@@ -8173,6 +8179,7 @@ void QmlMainWindow::render()
     std::array<uint64_t, kRtxVsrMaxMixFrames> vsr_signatures;
     bool vsr_applied = false;
     const int rtx_vsr_quality = rtx_vsr && has_settings ? settings->GetRtxVsrQuality() : 0;
+    const int rtx_vsr_strength = has_settings ? settings->GetRtxVsrStrength() : 100;
     // Not after neural rendering upscaled the frame (it already is near the window size).
     if (!fg_override && !nr_upscaled && rtx_vsr_quality > 0 && nvidia_card && stream_active &&
         rtx_vsr->ensureInitialized(placebo_vulkan)) {
@@ -8183,7 +8190,7 @@ void QmlMainWindow::render()
             uint64_t upscaled_signature = 0;
             if (direct_render_frame.num_planes > 0 &&
                 rtx_vsr->process(&direct_render_frame, direct_signature, vsr_out_w, vsr_out_h,
-                                 rtx_vsr_quality, &upscaled, &upscaled_signature)) {
+                                 rtx_vsr_quality, rtx_vsr_strength, &upscaled, &upscaled_signature)) {
                 direct_render_frame = upscaled;
                 vsr_applied = true;
             }
@@ -8191,7 +8198,7 @@ void QmlMainWindow::render()
             vsr_applied = frame_mix.num_frames > 0;
             for (int i = 0; i < frame_mix.num_frames && vsr_applied; i++) {
                 vsr_applied = rtx_vsr->process(frame_mix.frames[i], frame_mix.signatures[i],
-                                               vsr_out_w, vsr_out_h, rtx_vsr_quality,
+                                               vsr_out_w, vsr_out_h, rtx_vsr_quality, rtx_vsr_strength,
                                                &vsr_frames[i], &vsr_signatures[i]);
                 vsr_frame_ptrs[i] = &vsr_frames[i];
             }
@@ -8364,6 +8371,9 @@ void QmlMainWindow::render()
     if (!fg_override) {
         const bool vsr_wanted = rtx_vsr && rtx_vsr_quality > 0 && nvidia_card && stream_active;
         vsr_status_quality.storeRelaxed(vsr_wanted ? rtx_vsr_quality : 0);
+        vsr_status_backend.storeRelaxed(vsr_applied ? static_cast<int>(rtx_vsr->backend()) : 0);
+        vsr_status_strength.storeRelaxed(vsr_applied ? rtx_vsr->effectiveStrength() : 100);
+        vsr_status_strength_fallback.storeRelaxed(vsr_applied && rtx_vsr->strengthFallback());
         vsr_status_state.storeRelaxed(vsr_applied ? 1 : vsr_wanted && nr_upscaled ? 4
             : vsr_wanted && rtx_vsr->modeFailed(rtx_vsr_quality) ? 3 : 2);
     }
