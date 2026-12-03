@@ -158,11 +158,13 @@ Linux port of Veyra):
   motion before DLSS/FSR run and the real pixel in the generated frames, and
   moving background next to them is taken from the frame where it is not
   covered, so text is not dragged along.
-- **+ keep detail** (default): where the two frames, moved along the motion,
-  do not agree (fine detail, foliage, the edge of a moving character), the
-  smeared blend is replaced by the sharper of the two samples. Sharp real
-  frames alternating with smeared generated ones is what reads as flicker
-  while panning. Not applied to Flow, whose synthesis already does this.
+- **+ keep detail** (default): where locally consistent, nonzero motion still
+  leaves a mismatch between compensated samples, the generated pixel is
+  replaced by the unfiltered sample closest to it. Motion is measured at
+  current-frame coordinates. Zero motion or a vector discontinuity at the
+  estimated current sample keeps the backend's result, so this pass does not
+  overwrite a correct moving edge merely because its endpoints disagree.
+  Not applied to Flow, whose synthesis already selects an endpoint.
 
 Both use Flow's motion search (Flow Quality applies, about 0.5 ms at
 Performance). FSR Frame Generation now also gets these motion vectors
@@ -190,9 +192,12 @@ sensitive games.
 
 ## Limitations
 
-The stream carries no motion vectors or depth, so both backends get zero
-motion vectors and a constant depth and rely on their own optical flow. Fast
-motion and on-screen UI can show artifacts.
+The stream carries no game-engine motion vectors or depth. Depending on the
+backend and route, chiaki-ng supplies estimated Flow motion or zero motion,
+with constant depth. These are incomplete substitutes for game-engine data;
+fast motion, occlusions and on-screen UI can still show artifacts. See the
+[offline detail checks](motion-detail-checks.md) for the scope of the cleanup
+and session-history fixes. They cannot increase the game's draw distance.
 
 ## If it crashes
 

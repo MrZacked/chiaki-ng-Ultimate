@@ -16,11 +16,11 @@
 //    background next to them is taken from the frame where it is not covered
 //    by the static element, so text is not dragged along ("ghosts").
 //  - Detail: interpolation blends both frames moved part of the way. Where
-//    the two motion compensated samples disagree (fine or aliased detail,
-//    foliage, edges of a moving object), the blend is a smear, and sharp real
-//    frames alternating with smeared generated ones reads as flicker while
-//    panning. There the generated pixel is replaced by whichever of the two
-//    unfiltered samples is closer to it.
+//    the current-coordinate motion field supports a locally consistent,
+//    nonzero warp and the two compensated samples disagree, the generated
+//    pixel is replaced by whichever unfiltered sample is closer to it.
+//    Zero/ambiguous motion keeps the backend result: a mismatch at an
+//    occlusion edge alone does not establish a smear.
 //
 // Motion is in pixels per pixel of the current frame, "this content was at
 // p + mv in the previous frame" (FlowInterpolator::motionVectors).

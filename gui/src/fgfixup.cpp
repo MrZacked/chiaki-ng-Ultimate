@@ -100,8 +100,8 @@ bool fx_static_near(vec2 q)
 }
 )GLSL";
 
-// Per generated pixel p at time t: the content was at p - (1 - t) * mv in
-// the current frame and at p + t * mv in the previous one.
+// For locally consistent motion at generated pixel p and time t, estimate
+// current/previous positions as p - (1 - t) * mv and p + t * mv.
 const char *kAfterBody = R"GLSL(
 ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 if (p.x >= int(fxSize.x) || p.y >= int(fxSize.y))
@@ -117,10 +117,20 @@ vec2 qc = pc - (1.0 - fxT) * mv;
 vec2 qp = pc + fxT * mv;
 vec2 inv = 1.0 / fxSize;
 
-if (fxDetail > 0 && fx_inside(qc) && fx_inside(qp)) {
-    // Decide on filtered samples: where the motion fits they agree even on
-    // sharp edges and the backend's result stays; only a real mismatch
-    // switches to a single unfiltered sample.
+bool detail_motion = false;
+#ifdef FX_HAS_MV
+if (fxDetail > 0 && dot(mv, mv) >= 0.25 && fx_inside(qc) && fx_inside(qp)) {
+    // Motion belongs to current-frame coordinates, not intermediate pixels.
+    // At an occlusion edge p and qc can belong to different surfaces. Keep
+    // the backend's pixel when the field cannot support this local warp;
+    // disagreeing colors alone do not establish that the result is smeared.
+    vec2 current_mv = texelFetch(fxMotion, ivec2(floor(qc + 0.5)), 0).xy;
+    detail_motion = length(current_mv - mv) <= max(0.5, 0.1 * length(mv));
+}
+#endif
+if (detail_motion) {
+    // Decide on filtered samples, then choose an unfiltered endpoint only
+    // where the locally consistent motion still leaves a color mismatch.
     vec3 fa = textureLod(fxCur, (qc + 0.5) * inv, 0.0).rgb;
     vec3 fb = textureLod(fxPrev, (qp + 0.5) * inv, 0.0).rgb;
     if (fx_diff(fa, fb) > fxThreshold) {
