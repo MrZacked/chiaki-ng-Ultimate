@@ -3185,7 +3185,36 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     return frame_mixer_config(settings) != nullptr;
 }
 
-void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
+void QmlMainWindow::resetDirectFrameCadence()
+{
+    repeat_detector.reset();
+    fg_source_cadence.storeRelaxed(1);
+}
+
+bool QmlMainWindow::acceptDirectFrame(const ChiakiFfmpegFrame &frame, int32_t frames_lost)
+{
+    dropped_frames_current.fetchAndAddRelaxed(frames_lost);
+    if (!frame.frame)
+        return false;
+    stream_frames_current.fetchAndAddRelaxed(1);
+    // Synthetic startup frames have no packet metadata and run on the GUI
+    // thread; leave the frame thread's cadence detector untouched for them.
+    if (!frame.packet_size)
+        return true;
+    const bool repeat = repeat_detector.feed(frame.packet_size);
+    const int cadence = repeat_detector.cadence();
+    if (fg_source_cadence.fetchAndStoreRelaxed(cadence) != cadence) {
+        qCInfo(chiakiGui).nospace() << "Source cadence: "
+            << (cadence == 2 ? "every picture repeated (e.g. 30 fps game in a 60 fps stream)"
+                             : "a new picture every stream frame")
+            << ", new picture " << static_cast<qint64>(repeat_detector.newPictureSize())
+            << " B, last frame " << static_cast<qint64>(repeat_detector.lastSize()) << " B";
+    }
+    return !repeat || fg_status_backend.loadRelaxed() <= 0;
+}
+
+void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us,
+                               bool source_frame_accounted)
 {
     const qint64 present_entry_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (decoder_delivery_us > 0 && present_entry_us >= decoder_delivery_us) {
@@ -3197,27 +3226,22 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
         }
     }
 
-    dropped_frames_current.fetchAndAddRelaxed(frames_lost);
-
+    if (!source_frame_accounted) {
+        if (bypass_frame_queue) {
+            if (!acceptDirectFrame(frame, frames_lost)) {
+                av_frame_free(&frame.frame);
+                return;
+            }
+        } else {
+            dropped_frames_current.fetchAndAddRelaxed(frames_lost);
+            if (frame.frame)
+                stream_frames_current.fetchAndAddRelaxed(1);
+        }
+    }
     if (!frame.frame)
         return;
-    stream_frames_current.fetchAndAddRelaxed(1);
 
     if (bypass_frame_queue) {
-        const bool repeat = repeat_detector.feed(frame.packet_size);
-        const int cadence = repeat_detector.cadence();
-        if (fg_source_cadence.fetchAndStoreRelaxed(cadence) != cadence) {
-            qCInfo(chiakiGui).nospace() << "Source cadence: "
-                << (cadence == 2 ? "every picture repeated (e.g. 30 fps game in a 60 fps stream)"
-                                 : "a new picture every stream frame")
-                << ", new picture " << static_cast<qint64>(repeat_detector.newPictureSize())
-                << " B, last frame " << static_cast<qint64>(repeat_detector.lastSize()) << " B";
-        }
-        // The repeat is the same picture; frame generation only works on new ones.
-        if (repeat && fg_status_backend.loadRelaxed() > 0) {
-            av_frame_free(&frame.frame);
-            return;
-        }
         {
             QMutexLocker locker(&direct_frame_mutex);
             if (direct_pending_frame) {

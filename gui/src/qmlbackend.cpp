@@ -48,6 +48,21 @@ static bool detailedVerboseTelemetryEnabled()
 
 #define CHIAKI_NOISY_DEBUG() if (!detailedVerboseTelemetryEnabled()) {} else qCDebug(chiakiGui)
 
+struct DecodedFrameDelivery
+{
+    ChiakiFfmpegFrame frame = {};
+    qint64 delivery_us = 0;
+
+    ~DecodedFrameDelivery() { av_frame_free(&frame.frame); }
+
+    ChiakiFfmpegFrame release()
+    {
+        const ChiakiFfmpegFrame result = frame;
+        frame.frame = nullptr;
+        return result;
+    }
+};
+
 static void logDecoderDeliveryStats(qint64 now_us, int32_t frames_lost, bool recovered)
 {
     static qint64 last_sample_us = 0;
@@ -510,6 +525,9 @@ void QmlBackend::teardownSession()
 
     // 1) Stop any new signal deliveries from the session, most importantly the
     //    frame-thread FfmpegFrameAvailable handler.
+    ++frame_delivery_generation;
+    if (frame_handoff)
+        frame_handoff->close();
     session->disconnect();
 
     // 2) Drain the frame thread's already-queued lambdas. QMetaObject::invoke
@@ -521,6 +539,8 @@ void QmlBackend::teardownSession()
     if (QObject *frame_ctx = frame_thread ? frame_thread->parent() : nullptr) {
         QMetaObject::invokeMethod(frame_ctx, []() {}, Qt::BlockingQueuedConnection);
     }
+
+    frame_handoff.reset();
 
     // 3) Safe now: schedule the deferred delete and drop the member.
     session->deleteLater();
@@ -1101,8 +1121,17 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         return;
     }
 
-    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer]() {
-        ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
+    const bool direct_mapping = window->usesDirectFrameMapping();
+    auto handoff = std::make_shared<LatestFrameHandoff<DecodedFrameDelivery>>();
+    frame_handoff = handoff;
+    const quint64 delivery_generation = ++frame_delivery_generation;
+    StreamSession *frame_session = session;
+    window->resetDirectFrameCadence();
+    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(),
+            [this, use_opengl_renderer, direct_mapping, handoff, delivery_generation, frame_session]() {
+        if (handoff->isClosed())
+            return;
+        ChiakiFfmpegDecoder *decoder = frame_session->GetFfmpegDecoder();
         if (!decoder) {
             qCCritical(chiakiGui) << "Session has no FFmpeg decoder";
             return;
@@ -1134,10 +1163,41 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
 
         const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        QmlMainWindow *target_window = window;
-        QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
-            target_window->presentFrame(frame, frames_lost, delivery_us);
-        });
+        if (direct_mapping && !window->acceptDirectFrame(frame, frames_lost)) {
+            if (frame.recovered)
+                pending_recovered_frame.storeRelaxed(1);
+            av_frame_free(&frame.frame);
+            return;
+        }
+
+        auto delivery = std::make_unique<DecodedFrameDelivery>();
+        delivery->frame = frame;
+        delivery->delivery_us = delivery_us;
+        if (direct_mapping) {
+            const auto result = handoff->submit(std::move(delivery),
+                [](DecodedFrameDelivery &next, const DecodedFrameDelivery &previous) {
+                    next.frame.recovered = next.frame.recovered || previous.frame.recovered;
+                });
+            if (result == LatestFrameHandoff<DecodedFrameDelivery>::SubmitResult::Replaced) {
+                window->noteDirectFrameDropped();
+                return;
+            }
+            if (result == LatestFrameHandoff<DecodedFrameDelivery>::SubmitResult::Closed)
+                return;
+            if (!QMetaObject::invokeMethod(this, [this, handoff, delivery_generation]() {
+                auto newest = handoff->take();
+                if (!newest || delivery_generation != frame_delivery_generation)
+                    return;
+                window->presentFrame(newest->release(), 0, newest->delivery_us, true);
+            }, Qt::QueuedConnection))
+                handoff->close();
+        } else {
+            const auto queued = std::shared_ptr<DecodedFrameDelivery>(std::move(delivery));
+            QMetaObject::invokeMethod(this, [this, queued, frames_lost, delivery_generation]() {
+                if (delivery_generation == frame_delivery_generation)
+                    window->presentFrame(queued->release(), frames_lost, queued->delivery_us);
+            }, Qt::QueuedConnection);
+        }
     });
 
     StreamSession *session_for_connections = session;

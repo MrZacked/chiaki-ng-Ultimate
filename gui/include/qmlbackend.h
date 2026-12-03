@@ -5,6 +5,7 @@
 #include "qmlmainwindow.h"
 #include "qmlcontroller.h"
 #include "qmlsettings.h"
+#include "latestframehandoff.h"
 
 #include <QObject>
 #include <QMutex>
@@ -21,6 +22,7 @@
 #endif
 
 class SystemdInhibit;
+struct DecodedFrameDelivery;
 #ifdef Q_OS_MACOS
     class MacWakeSleep;
 #elif defined(Q_OS_WINDOWS)
@@ -315,6 +317,8 @@ private:
     QSet<int> logged_hw_transfer_formats;
     QSet<int> logged_hw_transfer_failures;
     QAtomicInteger<int> pending_recovered_frame = 0;
+    std::shared_ptr<LatestFrameHandoff<DecodedFrameDelivery>> frame_handoff;
+    quint64 frame_delivery_generation = 0;
     Controller *controller_mapping_controller = {};
     QMap<QString, QStringList> controller_guids_to_update = {};
     int controller_mapping_id = -1;
