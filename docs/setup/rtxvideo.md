@@ -39,11 +39,11 @@ video. It is not recommended for heavily compressed or severely blurred input.
 That mode table documents the **Video Effects API**, not NGX's
 `VSR.QualityLevel` parameter.
 
-This option only passes 19 to the existing Vulkan/NGX VSR path. It does not add
-a Video Effects backend. Public documentation reviewed on 2026-12-01 did not
-establish that NGX accepts 19 or selects the corresponding model. A successful
-NGX evaluation alone could mean the runtime ignored or normalized the value.
-The option and overlay therefore remain labelled experimental.
+At the default **100% strength**, this option passes 19 to the existing
+Vulkan/NGX VSR path. A successful NGX evaluation alone does not identify the
+selected model: the runtime could ignore or normalize the value. The option
+therefore remains labelled experimental. Lower strengths can use the separate,
+documented Video Effects backend described below.
 
 The existing extended-mode DLL gate (1.8.2+) also applies to 19, including
 restoring the last mode after toggling VSR. This is a conservative prerequisite,
@@ -58,9 +58,65 @@ Tensor Core GPUs from Turing through Blackwell, and driver 570.65 or newer
 Its [installation guide](https://docs.nvidia.com/maxine/vfx/latest/WindowsVFXSDK/InstalltheVFXSDK.html)
 requires the SDK Core plus the separate `nvvfxvideosuperres` feature libraries
 and models for the GPU. Copying a newer `nvngx_vsr.dll` does not implement that
-API. If NGX rejects 19 or cannot demonstrate the intended model, a separate
-Video Effects integration with GPU image interop and model deployment is the
-follow-up; it is outside this experimental option.
+API. Both the core runtime and the VideoSuperRes feature must be installed for
+the optional strength backend; the existing NGX path remains available.
+
+## Optional strength control
+
+**VSR strength** is available in Video settings, the in-stream Enhancement
+dialog and the quick RTX panel's Eye Candy tab. **100%** preserves the existing
+NGX processing and is the saved-setting default. Lower values request NVIDIA's
+documented [Video Effects Strength parameter](https://docs.nvidia.com/maxine/vfx/latest/Filters/VideoSuperResolution.html)
+for Upscale Low through Ultra and HighBitrate Ultra. Other modes retain NGX at
+100%; their strength control is disabled. A value of 0 is the weakest effect,
+not VSR Off.
+
+Install the optional [NVIDIA Video Effects runtime](framegen.md#nvidia-video-frame-generation-vfg)
+with the existing download script/settings button. It must include
+`NVVideoEffects.dll`, `NVCVImage.dll`, `nvVFXVideoSuperRes.dll` and the matching
+models. The full runtime is discovered through `CHIAKI_VFX_PATH`, a local `vfx`
+folder, the per-user runtime folder, `NV_VIDEO_EFFECTS_PATH` or NVIDIA's default
+installation. No VFX runtime DLLs are bundled with the app.
+
+Check **Active** status rather than assuming the requested strength ran:
+
+- `VFX 75%` means the optional backend produced the displayed upscaled frame.
+- `NGX (strength unavailable; 100%)` means VFX could not run and NGX full
+  strength was used. Check the log for the runtime/GPU failure. An optional
+  runtime failure disables that backend for the session; restart the stream
+  after correcting the installation.
+- Idle, unsupported and neural-upscaling-bypassed states still mean VSR did
+  not process that frame.
+
+Try **Upscale Ultra at 75%** as a comparison candidate, with Neural Rendering
+off and RCAS at 0 initially. Offline reference tests of three short animated
+sequences, each clean and HEVC-compressed at two qualities, favored 75% over
+100% in PSNR, SSIM, edge error and temporal reconstruction error in all nine
+cases. VMAF-NEG declined slightly in two cases. These short correlated clips
+are not PS5 gameplay and do not establish a universal perceptual improvement.
+The fixtures, scoring methods and limits are in `gui/tools/vsr-lab`.
+
+The optional backend uses GPU-only Vulkan/CUDA shared buffers on the same
+adapter. It synchronously waits for transfer/effect completion, so its host
+blocking and interop cost can affect frame pacing. The displayed GPU time
+covers the effect, not total rendering, decoding, presentation or input latency.
+Changing strength or geometry reloads the effect and can cause a short pause.
+Lower strength is a quality control, not a performance mode. Keep 100% available
+for comparison and use live gameplay to judge the result on your system.
+
+## Frame delivery and audio observations
+
+Direct Mapping now keeps only the latest decoded frame and one pending GUI
+notification before presentation. Every source frame still feeds repeat-cadence
+detection and counters; ordered frame-mixer delivery remains ordered. This
+limits stale work after a GUI stall, but does not change console/network latency.
+
+The **Full** stream-stats overlay shows stored SDL software-queue and application
+audio-ring durations, observation age, trim counts and the nominal obtained
+device buffer. Empty SDL observations are not hardware-underrun counts, and
+these values are not total audible latency. Audio buffer defaults and queue
+thresholds are unchanged. Automatic shared GPU budgeting, automatic audio
+retuning and an in-app same-frame split view are not part of this update.
 
 ## Usage
 
@@ -98,7 +154,7 @@ Use a stationary game view containing foliage, distant geometry and small text:
    Neural Rendering can change the image before VSR even when its upscaling does
    not run. Enabling its upscaling checkbox alone does not prove it is active;
    the requested output size and runtime capabilities also matter.
-3. Compare VSR off, Upscale Ultra (4), and HighBitrate Ultra (19). Check the
+3. Compare VSR off, Upscale Ultra (4) at 100%/75%, and HighBitrate Ultra (19). Check the
    enhancement status: an active mode has a GPU time when available; idle,
    unsupported or bypassed modes are not an active VSR comparison. Successful
    neural upscaling bypasses VSR and is now identified in that status.
