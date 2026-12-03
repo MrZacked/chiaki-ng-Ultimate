@@ -793,8 +793,7 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
     if (use_vfx && !d.vfx_attempted) {
         d.vfx_attempted = true;
         d.vfx = std::make_unique<VfxVsrRunner>(d.vk, d.vkGetDeviceProcAddr);
-        unsigned long code = 0;
-        if (!guardedCall([&]() { return d.vfx->init(); }, &code)) {
+        if (!d.vfx->init()) {
             // Keep a failed runner alive until shutdown; it owns any partially
             // initialized external allocations and performs guarded cleanup.
             d.vfx_failed = true;

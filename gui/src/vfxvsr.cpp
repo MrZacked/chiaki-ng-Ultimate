@@ -118,6 +118,7 @@ struct VfxVsrRunner::Impl
     PFN_vkWaitSemaphores vkWaitSemaphores = nullptr;
     VkPhysicalDeviceMemoryProperties memory_props = {};
     std::array<unsigned char, VK_LUID_SIZE> luid = {};
+    unsigned node_mask = 0;
     VkQueue queue = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -268,6 +269,7 @@ bool VfxVsrRunner::Impl::loadVulkan()
     if (props.properties.vendorID != 0x10de || !id.deviceLUIDValid)
         return false;
     std::memcpy(luid.data(), id.deviceLUID, luid.size());
+    node_mask = id.deviceNodeMask;
     return true;
 }
 
@@ -313,9 +315,9 @@ bool VfxVsrRunner::Impl::loadRuntime(const QString &root)
     for (int i = 0; i < count; i++) {
         cu::Device candidate = 0;
         char candidate_luid[VK_LUID_SIZE] = {};
-        unsigned node_mask = 0;
-        if (cuDeviceGet(&candidate, i) == 0 && cuDeviceGetLuid(candidate_luid, &node_mask, candidate) == 0
-                && std::memcmp(candidate_luid, luid.data(), luid.size()) == 0) {
+        unsigned candidate_node_mask = 0;
+        if (cuDeviceGet(&candidate, i) == 0 && cuDeviceGetLuid(candidate_luid, &candidate_node_mask, candidate) == 0
+                && std::memcmp(candidate_luid, luid.data(), luid.size()) == 0 && candidate_node_mask == node_mask) {
             device = candidate; matched = true; break;
         }
     }
@@ -638,12 +640,7 @@ VfxVsrRunner::~VfxVsrRunner()
 bool VfxVsrRunner::Impl::init()
 {
     Impl &d = *this;
-    const QString root = VfgRunner::findRuntime();
-    if (root.isEmpty() || !d.loadVulkan() || !d.loadRuntime(root)
-            || !d.cuOk(d.cuDevicePrimaryCtxRetain(&d.context, d.device), "cuDevicePrimaryCtxRetain")) return false;
-    d.context_retained = true;
-    Impl::Current current(d);
-    if (!current.active || !d.cuOk(d.cuStreamCreate(&d.stream, 1), "cuStreamCreate")) return false;
+    if (!d.cuOk(d.cuStreamCreate(&d.stream, 1), "cuStreamCreate")) return false;
     for (auto &event : d.events) if (!d.cuOk(d.cuEventCreate(&event, 0), "cuEventCreate")) return false;
     union pl_handle handle = {};
     pl_vulkan_sem_params params = {};
@@ -675,10 +672,24 @@ bool VfxVsrRunner::Impl::init()
 
 bool VfxVsrRunner::init()
 {
+    Impl &d = *impl;
     unsigned long code = 0;
-    const bool ok = guardedCall([&]() { return impl->init(); }, &code);
-    impl->dead = !ok;
-    impl->unsafe = code != 0;
+    bool ok = guardedCall([&]() {
+        const QString root = VfgRunner::findRuntime();
+        if (root.isEmpty() || !d.loadVulkan() || !d.loadRuntime(root)
+                || !d.cuOk(d.cuDevicePrimaryCtxRetain(&d.context, d.device), "cuDevicePrimaryCtxRetain")) return false;
+        d.context_retained = true;
+        return true;
+    }, &code);
+    if (!ok) { d.dead = true; d.unsafe = code != 0; return false; }
+    // /EHsc does not unwind C++ destructors across a caught SEH exception.
+    // Keep this scope outside the guard so a failed native initialization still
+    // pops the render thread's CUDA context before NGX fallback resumes.
+    Impl::Current current(d);
+    if (!current.active) { d.dead = true; return false; }
+    ok = guardedCall([&]() { return d.init(); }, &code);
+    d.dead = !ok;
+    d.unsafe = code != 0;
     return ok && !code;
 }
 
