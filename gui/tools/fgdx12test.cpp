@@ -642,8 +642,16 @@ int runNeuralRender(Rig &rig, const std::string &image_path, const std::string &
 // Exercise the application's actual VSR class, GPU interop and output cache,
 // without a console, session, user settings or application window.
 static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
-                  bool require_vfx, int tune_at)
+                  bool require_vfx, int tune_at, float scale, const std::string &image_path, const std::string &out_path)
 {
+    QImage image;
+    if (!image_path.empty()) {
+        image = QImage(QString::fromStdString(image_path)).convertToFormat(QImage::Format_RGBA8888);
+        if (image.isNull() || image.width() < 128 || image.height() < 128 || image.width() > 1920 || image.height() > 1080)
+            return 64;
+        w = image.width();
+        h = image.height();
+    }
     RtxVsr vsr(rig.log);
     if (!vsr.ensureInitialized(rig.vk))
         return 3;
@@ -663,10 +671,15 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
             check(false, "source allocation");
             break;
         }
-        rig.upload(i * 8);
+        if (image.isNull()) {
+            rig.upload(i * 8);
+        } else {
+            const QImage sized = image.scaled(iw, ih, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            rig.uploadRgba(sized.constBits());
+        }
         const auto source = rig.sourceFrame();
         const int requested = tune_at >= 0 && i >= tune_at ? 100 : strength;
-        const int ow = iw * 2, oh = ih * 2;
+        const int ow = int(std::lround(iw * scale)), oh = int(std::lround(ih * scale));
         pl_frame output = {};
         uint64_t signature = 0;
         const auto start = std::chrono::steady_clock::now();
@@ -694,13 +707,23 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
                 const float value = pixels[(size_t(y) * ow + x) * 4];
                 finite = finite && std::isfinite(value) && value >= -0.01f && value <= 1.01f;
                 mean += value;
-                mae += std::fabs(value - pattern(x / 2, y / 2, i * 8) / 255.0);
+                mae += std::fabs(value - pattern(int(x / scale), int(y / scale), i * 8) / 255.0);
             }
         }
         const size_t count = size_t((ow + 7) / 8) * ((oh + 7) / 8);
         mean /= count;
         mae /= count;
-        check(finite && mean > 0.1 && mean < 0.95 && mae < 0.2, "finite, nonblack output matches current moving pattern");
+        check(finite && (image.isNull() ? mean > 0.1 && mean < 0.95 && mae < 0.2 : mean > 0.0),
+              "finite, nonblack output (moving-pattern accuracy when no image is supplied)");
+        if (i == frames - 1 && !out_path.empty()) {
+            QImage saved(ow, oh, QImage::Format_RGBA8888);
+            for (int y = 0; y < oh; ++y) {
+                auto *row = saved.scanLine(y);
+                for (int x = 0; x < ow * 4; ++x)
+                    row[x] = uint8_t(std::lround(std::max(0.0f, std::min(1.0f, pixels[size_t(y) * ow * 4 + x])) * 255));
+            }
+            check(saved.save(QString::fromStdString(out_path)), "save final production output");
+        }
         pl_frame cached = {};
         uint64_t cached_signature = 0;
         check(vsr.process(&source, uint64_t(i + 1), ow, oh, quality, requested, &cached, &cached_signature)
@@ -719,7 +742,7 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
                       && cached_signature == signature && vsr.backend() == RtxVsr::Backend::Vfx,
                   "switching back restores correct VFX cache entry");
         }
-        if (previous.size() == pixels.size())
+        if (image.isNull() && previous.size() == pixels.size())
             check(previous != pixels && previous_signature != signature, "new source produces new pixels/signature");
         previous = std::move(pixels);
         previous_signature = signature;
@@ -747,6 +770,7 @@ int main(int argc, char **argv)
     bool nr_mode = false, with_fg = false, hdr = false, pipeline = false, vsr_mode = false, require_vfx = false;
     int quality = 4, strength = 100;
     float scale = 1.0f;
+    float vsr_scale = 2.0f;
     std::string image_path, out_path;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -759,7 +783,7 @@ int main(int argc, char **argv)
         else if (a == "--with-fg") with_fg = true;
         else if (a == "--image" && i + 1 < argc) image_path = argv[++i];
         else if (a == "--out" && i + 1 < argc) out_path = argv[++i];
-        else if (a == "--scale" && i + 1 < argc) scale = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--scale" && i + 1 < argc) vsr_scale = scale = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--hdr") hdr = true;
         else if (a == "--model" && i + 1 < argc) model = std::atoi(argv[++i]);
         else if (a == "--passes" && i + 1 < argc) passes = std::atoi(argv[++i]);
@@ -772,14 +796,15 @@ int main(int argc, char **argv)
     }
     if (vsr_mode) {
         if (nr_mode || w < 128 || h < 128 || w > 1920 || h > 1080 || frames < 6 || frames > 300
-                || !RtxVsr::isValidQuality(quality) || strength < 0 || strength > 100)
+                || !RtxVsr::isValidQuality(quality) || strength < 0 || strength > 100
+                || !std::isfinite(vsr_scale) || vsr_scale <= 1 || vsr_scale > 4)
             return 64;
         Rig rig;
         if (!rig.init()) {
             rig.destroy();
             return 3;
         }
-        const int result = runVsr(rig, w, h, frames, quality, strength, require_vfx, tune_at);
+        const int result = runVsr(rig, w, h, frames, quality, strength, require_vfx, tune_at, vsr_scale, image_path, out_path);
         rig.destroy();
         return result;
     }
