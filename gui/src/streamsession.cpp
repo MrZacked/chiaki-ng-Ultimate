@@ -1335,6 +1335,10 @@ void StreamSession::SendFeedbackState()
 void StreamSession::InitAudio(unsigned int channels, unsigned int rate)
 {
 	StopAudioOutDrainThread();
+	{
+		QMutexLocker locker(&audio_buffer_stats_mutex);
+		audio_buffer_stats = AudioBufferStats();
+	}
 	allow_unmute = true;
 	if(start_mic_unmuted)
 		ToggleMute();
@@ -1391,11 +1395,40 @@ void StreamSession::InitAudio(unsigned int channels, unsigned int rate)
 		audio_out_overflow_logged = false;
 	}
 
+	{
+		QMutexLocker locker(&audio_buffer_stats_mutex);
+		audio_buffer_stats.configure(obtained.freq, obtained.channels, obtained.format,
+			SDL_AUDIO_BITSIZE(obtained.format), obtained.size);
+	}
 	SDL_PauseAudioDevice(audio_out, 0);
 	StartAudioOutDrainThread();
 
-	CHIAKI_LOGI(log.GetChiakiLog(), "Audio Device '%s' opened with %u channels @ %d Hz, buffer size %u",
-				qPrintable(audio_out_device_name), obtained.channels, obtained.freq, obtained.size);
+	CHIAKI_LOGI(log.GetChiakiLog(), "Audio Device '%s' opened with %u channels @ %d Hz, format %#x, buffer size %u",
+				qPrintable(audio_out_device_name), obtained.channels, obtained.freq, obtained.format, obtained.size);
+}
+
+AudioBufferStats StreamSession::GetAudioBufferStats() const
+{
+	QMutexLocker locker(&audio_buffer_stats_mutex);
+	return audio_buffer_stats;
+}
+
+QString StreamSession::GetAudioBufferStatus() const
+{
+	const AudioBufferStats stats = GetAudioBufferStats();
+	if(!stats.sample_rate)
+		return QString();
+	const QString format = tr("%1 Hz / %2 ch / %3-bit (0x%4); buffer %5 ms")
+		.arg(stats.sample_rate).arg(stats.channels).arg(stats.sample_bits).arg(stats.sample_format, 0, 16)
+		.arg(stats.milliseconds(stats.obtained_buffer_bytes), 0, 'f', 1);
+	if(!stats.observations)
+		return tr("Software queues: no observation yet\n%1").arg(format);
+	return tr("Software: SDL %1 ms; app %2 ms; age %3 ms\nSDL/app trims %4/%5; SDL-empty observations %6\n%7")
+		.arg(stats.milliseconds(stats.queued_bytes), 0, 'f', 1)
+		.arg(stats.milliseconds(stats.ring_bytes), 0, 'f', 1)
+		.arg(stats.ageMs(chiaki_time_now_monotonic_us()), 0, 'f', 0)
+		.arg(qulonglong(stats.queue_trims)).arg(qulonglong(stats.ring_trims))
+		.arg(qulonglong(stats.empty_observations)).arg(format);
 }
 
 void StreamSession::InitMic(unsigned int channels, unsigned int rate)
@@ -1924,6 +1957,10 @@ void StreamSession::PushAudioFrame(int16_t *og_buf, size_t samples_count)
 	{
 		CHIAKI_LOGW(log.GetChiakiLog(), "Audio queue exceeded latency threshold, clearing queued audio");
 		SDL_ClearQueuedAudio(audio_out);
+		{
+			QMutexLocker stats_locker(&audio_buffer_stats_mutex);
+			audio_buffer_stats.queue_trims++;
+		}
 		QMutexLocker locker(&audio_out_ring_mutex);
 		audio_out_ring_read_pos = 0;
 		audio_out_ring_write_pos = 0;
@@ -1977,6 +2014,11 @@ void StreamSession::QueueAudioOutData(const QByteArray &audio_data)
 		const char *data = audio_data.constData();
 		if(data_size >= capacity)
 		{
+			if(data_size > capacity || audio_out_ring_fill)
+			{
+				QMutexLocker stats_locker(&audio_buffer_stats_mutex);
+				audio_buffer_stats.ring_trims++;
+			}
 			data += data_size - capacity;
 			data_size = capacity;
 			audio_out_ring_read_pos = 0;
@@ -1985,6 +2027,10 @@ void StreamSession::QueueAudioOutData(const QByteArray &audio_data)
 		}
 		else if(data_size > capacity - audio_out_ring_fill)
 		{
+			{
+				QMutexLocker stats_locker(&audio_buffer_stats_mutex);
+				audio_buffer_stats.ring_trims++;
+			}
 			size_t bytes_to_drop = data_size - (capacity - audio_out_ring_fill);
 			audio_out_ring_read_pos = (audio_out_ring_read_pos + bytes_to_drop) % capacity;
 			audio_out_ring_fill -= bytes_to_drop;
@@ -2016,10 +2062,24 @@ void StreamSession::DrainAudioOutRingBuffer()
 
 	while(audio_out)
 	{
-		if(SDL_GetQueuedAudioSize(audio_out) > 3 * audio_buffer_size)
+		const Uint32 queued_bytes = SDL_GetQueuedAudioSize(audio_out);
+		size_t ring_bytes;
+		{
+			QMutexLocker locker(&audio_out_ring_mutex);
+			ring_bytes = audio_out_ring_fill;
+		}
+		{
+			QMutexLocker locker(&audio_buffer_stats_mutex);
+			audio_buffer_stats.observe(queued_bytes, ring_bytes, chiaki_time_now_monotonic_us());
+		}
+		if(queued_bytes > 3 * audio_buffer_size)
 		{
 			CHIAKI_LOGW(log.GetChiakiLog(), "Audio queue exceeded latency threshold, clearing queued audio");
 			SDL_ClearQueuedAudio(audio_out);
+			{
+				QMutexLocker stats_locker(&audio_buffer_stats_mutex);
+				audio_buffer_stats.queue_trims++;
+			}
 			QMutexLocker locker(&audio_out_ring_mutex);
 			audio_out_ring_read_pos = 0;
 			audio_out_ring_write_pos = 0;

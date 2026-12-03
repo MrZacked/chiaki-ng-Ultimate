@@ -187,6 +187,10 @@ public:
         fpsRow = makeRow(tr("fps stream / display"), QColor(QStringLiteral("#ffe082")), fpsValue, &fpsTitle);
         queueRow = makeRow(tr("queue depth avg"), QColor(QStringLiteral("#90caf9")), queueDepthValue);
         pendingRow = makeRow(tr("pending frame age"), QColor(QStringLiteral("#90caf9")), pendingAgeValue);
+        audioRow = makeRow(tr("audio buffers"), QColor(QStringLiteral("#90caf9")), audioValue);
+        audioValue->setWordWrap(true);
+        audioValue->setMaximumWidth(430);
+        audioRow->setToolTip(tr("Software queue observations, not total audio latency. Empty observations are not hardware underruns. Obtained buffer duration is nominal."));
         packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), packetLossValue);
         droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), droppedFramesValue);
         lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), lostFramesValue);
@@ -347,6 +351,9 @@ public:
         queueDepthValue->setText(QString::number(owner ? owner->queueDepthAverage() : 0.0, 'f', 1));
         pendingRow->setVisible(full);
         pendingAgeValue->setText(tr("%1 ms").arg((owner ? owner->pendingFrameAge() : 0.0) * 1000.0, 0, 'f', 0));
+        const QString audio = hasSession && full ? session->GetAudioBufferStatus() : QString();
+        audioValue->setText(audio);
+        audioRow->setVisible(full && !audio.isEmpty());
 
         packetLossRow->setVisible(hasSession);
         packetLossValue->setText(hasSession ? QStringLiteral("%1%").arg(packetLoss * 100.0, 0, 'f', 1) : QString());
@@ -395,7 +402,7 @@ private:
     {
         const bool line = style == Mini || style == Compact;
         lineLabel->setVisible(line);
-        for (QWidget *row : { gpuRow, bitrateRow, fpsRow, queueRow, pendingRow, packetLossRow, droppedFramesRow, lostFramesRow, enhancementRow })
+        for (QWidget *row : { gpuRow, bitrateRow, fpsRow, queueRow, pendingRow, audioRow, packetLossRow, droppedFramesRow, lostFramesRow, enhancementRow })
             row->setVisible(!line);
         QFont titleFont;
         QFont valueFont;
@@ -443,6 +450,7 @@ private:
     QLabel *fpsValue = nullptr;
     QWidget *queueRow = nullptr;
     QWidget *pendingRow = nullptr;
+    QWidget *audioRow = nullptr;
     QWidget *packetLossRow = nullptr;
     QWidget *droppedFramesRow = nullptr;
     QWidget *lostFramesRow = nullptr;
@@ -450,6 +458,7 @@ private:
     QLabel *bitrateValue = nullptr;
     QLabel *queueDepthValue = nullptr;
     QLabel *pendingAgeValue = nullptr;
+    QLabel *audioValue = nullptr;
     QLabel *packetLossValue = nullptr;
     QLabel *droppedFramesValue = nullptr;
     QLabel *lostFramesValue = nullptr;
