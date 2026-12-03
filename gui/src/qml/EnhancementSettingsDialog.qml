@@ -97,6 +97,39 @@ DialogView {
 
             Label {
                 Layout.alignment: Qt.AlignRight
+                visible: Chiaki.settings.rtxVsrSupported
+                text: qsTr("VSR strength:")
+            }
+
+            C.Slider {
+                objectName: "vsrStrengthSlider"
+                Layout.preferredWidth: 200
+                visible: Chiaki.settings.rtxVsrSupported
+                enabled: (Chiaki.settings.rtxVsrQuality >= 1 && Chiaki.settings.rtxVsrQuality <= 4) || Chiaki.settings.rtxVsrQuality === 19
+                from: 0
+                to: 100
+                stepSize: 5
+                snapMode: Slider.SnapAlways
+                value: Chiaki.settings.rtxVsrStrength
+                onMoved: Chiaki.settings.rtxVsrStrength = Math.round(value)
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("100% preserves the existing NGX processing. Lower strengths use the optional NVIDIA Video Effects runtime for Upscale modes and HighBitrate Ultra. Try Ultra at 75% for compressed video; results vary by scene. If unavailable, processing falls back to NGX at 100%, shown in Active status. Strength 0 is the weakest effect, not Off.")
+                Label {
+                    anchors.left: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 10
+                    text: qsTr("%1%").arg(parent.value.toFixed(0))
+                }
+            }
+
+            Label {
+                Layout.alignment: Qt.AlignRight
+                visible: Chiaki.settings.rtxVsrSupported
+                text: qsTr("(100%)")
+            }
+
+            Label {
+                Layout.alignment: Qt.AlignRight
                 visible: Chiaki.settings.neuralRenderSupported
                 text: qsTr("DLSS Neural Rendering:")
             }

@@ -187,6 +187,12 @@ public:
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
     void armVerbosePlaceboQuietWindow();
     bool startupWarmupFrameActive() const { return startup_warmup_frame_active; }
+    bool usesDirectFrameMapping() const { return bypass_frame_queue; }
+    // Called on the frame thread before coalescing; only atomic counters and
+    // the source cadence detector are updated. Reset before a session starts.
+    bool acceptDirectFrame(const ChiakiFfmpegFrame &frame, int32_t frames_lost);
+    void resetDirectFrameCadence();
+    void noteDirectFrameDropped() { dropped_frames_current.fetchAndAddRelaxed(1); }
 
 public slots:
     void resetPlaceboQueue();
@@ -197,7 +203,8 @@ public slots:
     void updateVSync();
     void updateVulkanDeferredSwap();
     void show();
-    void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0);
+    void presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us = 0,
+                      bool source_frame_accounted = false);
 
     AVBufferRef *vulkanHwDeviceCtx();
 
@@ -376,6 +383,9 @@ private:
     // RCAS sharpening strength in use (0 = off), for the stats overlay.
     QAtomicInteger<int> rcas_status_strength = 0;
     QAtomicInteger<int> vsr_status_state = 0;
+    QAtomicInteger<int> vsr_status_backend = 0;
+    QAtomicInteger<int> vsr_status_strength = 100;
+    QAtomicInteger<int> vsr_status_strength_fallback = 0;
     // Configured frame generation backend (0 = off), active multiplier (0 =
     // inactive) and why it is inactive: 1 needs Direct Mapping, 2 unavailable.
     QAtomicInteger<int> fg_status_backend = 0;
@@ -405,7 +415,7 @@ private:
     int nr_passes = 1;
     std::array<NeuralRenderTuning, NeuralRenderTuning::kMaxPasses> nr_tuning = {};
     // Stream frames per game picture (2 = 30 fps game in a 60 fps stream,
-    // repeats dropped before frame generation); set by presentFrame.
+    // repeats dropped before frame generation); fed before decoder/GUI handoff.
     RepeatCadenceDetector repeat_detector;
     QAtomicInteger<int> fg_source_cadence = 1;
     // Marker file present while frame generation starts; found at startup it

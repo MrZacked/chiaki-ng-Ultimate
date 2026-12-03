@@ -187,6 +187,10 @@ public:
         fpsRow = makeRow(tr("fps stream / display"), QColor(QStringLiteral("#ffe082")), fpsValue, &fpsTitle);
         queueRow = makeRow(tr("queue depth avg"), QColor(QStringLiteral("#90caf9")), queueDepthValue);
         pendingRow = makeRow(tr("pending frame age"), QColor(QStringLiteral("#90caf9")), pendingAgeValue);
+        audioRow = makeRow(tr("audio buffers"), QColor(QStringLiteral("#90caf9")), audioValue);
+        audioValue->setWordWrap(true);
+        audioValue->setMaximumWidth(430);
+        audioRow->setToolTip(tr("Software queue observations, not total audio latency. Empty observations are not hardware underruns. Obtained buffer duration is nominal."));
         packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), packetLossValue);
         droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), droppedFramesValue);
         lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), lostFramesValue);
@@ -347,6 +351,9 @@ public:
         queueDepthValue->setText(QString::number(owner ? owner->queueDepthAverage() : 0.0, 'f', 1));
         pendingRow->setVisible(full);
         pendingAgeValue->setText(tr("%1 ms").arg((owner ? owner->pendingFrameAge() : 0.0) * 1000.0, 0, 'f', 0));
+        const QString audio = hasSession && full ? session->GetAudioBufferStatus() : QString();
+        audioValue->setText(audio);
+        audioRow->setVisible(full && !audio.isEmpty());
 
         packetLossRow->setVisible(hasSession);
         packetLossValue->setText(hasSession ? QStringLiteral("%1%").arg(packetLoss * 100.0, 0, 'f', 1) : QString());
@@ -395,7 +402,7 @@ private:
     {
         const bool line = style == Mini || style == Compact;
         lineLabel->setVisible(line);
-        for (QWidget *row : { gpuRow, bitrateRow, fpsRow, queueRow, pendingRow, packetLossRow, droppedFramesRow, lostFramesRow, enhancementRow })
+        for (QWidget *row : { gpuRow, bitrateRow, fpsRow, queueRow, pendingRow, audioRow, packetLossRow, droppedFramesRow, lostFramesRow, enhancementRow })
             row->setVisible(!line);
         QFont titleFont;
         QFont valueFont;
@@ -443,6 +450,7 @@ private:
     QLabel *fpsValue = nullptr;
     QWidget *queueRow = nullptr;
     QWidget *pendingRow = nullptr;
+    QWidget *audioRow = nullptr;
     QWidget *packetLossRow = nullptr;
     QWidget *droppedFramesRow = nullptr;
     QWidget *lostFramesRow = nullptr;
@@ -450,6 +458,7 @@ private:
     QLabel *bitrateValue = nullptr;
     QLabel *queueDepthValue = nullptr;
     QLabel *pendingAgeValue = nullptr;
+    QLabel *audioValue = nullptr;
     QLabel *packetLossValue = nullptr;
     QLabel *droppedFramesValue = nullptr;
     QLabel *lostFramesValue = nullptr;
@@ -3185,7 +3194,36 @@ bool QmlMainWindow::configuredFrameMixerEnabledForScheduling() const
     return frame_mixer_config(settings) != nullptr;
 }
 
-void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us)
+void QmlMainWindow::resetDirectFrameCadence()
+{
+    repeat_detector.reset();
+    fg_source_cadence.storeRelaxed(1);
+}
+
+bool QmlMainWindow::acceptDirectFrame(const ChiakiFfmpegFrame &frame, int32_t frames_lost)
+{
+    dropped_frames_current.fetchAndAddRelaxed(frames_lost);
+    if (!frame.frame)
+        return false;
+    stream_frames_current.fetchAndAddRelaxed(1);
+    // Synthetic startup frames have no packet metadata and run on the GUI
+    // thread; leave the frame thread's cadence detector untouched for them.
+    if (!frame.packet_size)
+        return true;
+    const bool repeat = repeat_detector.feed(frame.packet_size);
+    const int cadence = repeat_detector.cadence();
+    if (fg_source_cadence.fetchAndStoreRelaxed(cadence) != cadence) {
+        qCInfo(chiakiGui).nospace() << "Source cadence: "
+            << (cadence == 2 ? "every picture repeated (e.g. 30 fps game in a 60 fps stream)"
+                             : "a new picture every stream frame")
+            << ", new picture " << static_cast<qint64>(repeat_detector.newPictureSize())
+            << " B, last frame " << static_cast<qint64>(repeat_detector.lastSize()) << " B";
+    }
+    return !repeat || fg_status_backend.loadRelaxed() <= 0;
+}
+
+void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, qint64 decoder_delivery_us,
+                               bool source_frame_accounted)
 {
     const qint64 present_entry_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
     if (decoder_delivery_us > 0 && present_entry_us >= decoder_delivery_us) {
@@ -3197,27 +3235,22 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
         }
     }
 
-    dropped_frames_current.fetchAndAddRelaxed(frames_lost);
-
+    if (!source_frame_accounted) {
+        if (bypass_frame_queue) {
+            if (!acceptDirectFrame(frame, frames_lost)) {
+                av_frame_free(&frame.frame);
+                return;
+            }
+        } else {
+            dropped_frames_current.fetchAndAddRelaxed(frames_lost);
+            if (frame.frame)
+                stream_frames_current.fetchAndAddRelaxed(1);
+        }
+    }
     if (!frame.frame)
         return;
-    stream_frames_current.fetchAndAddRelaxed(1);
 
     if (bypass_frame_queue) {
-        const bool repeat = repeat_detector.feed(frame.packet_size);
-        const int cadence = repeat_detector.cadence();
-        if (fg_source_cadence.fetchAndStoreRelaxed(cadence) != cadence) {
-            qCInfo(chiakiGui).nospace() << "Source cadence: "
-                << (cadence == 2 ? "every picture repeated (e.g. 30 fps game in a 60 fps stream)"
-                                 : "a new picture every stream frame")
-                << ", new picture " << static_cast<qint64>(repeat_detector.newPictureSize())
-                << " B, last frame " << static_cast<qint64>(repeat_detector.lastSize()) << " B";
-        }
-        // The repeat is the same picture; frame generation only works on new ones.
-        if (repeat && fg_status_backend.loadRelaxed() > 0) {
-            av_frame_free(&frame.frame);
-            return;
-        }
         {
             QMutexLocker locker(&direct_frame_mutex);
             if (direct_pending_frame) {
@@ -5549,9 +5582,15 @@ renderer_backend_ready:
         }
         const int vsr_quality = vsr_status_quality.loadRelaxed();
         if (RtxVsr::isValidQuality(vsr_quality) && rtx_vsr) {
-            QString part = QStringLiteral("RTX VSR %1").arg(QLatin1String(RtxVsr::qualityName(vsr_quality)));
+            const bool using_vfx = vsr_status_backend.loadRelaxed() == static_cast<int>(RtxVsr::Backend::Vfx);
+            const char *name = using_vfx && vsr_quality == 19 ? "HighBitrate Ultra" : RtxVsr::qualityName(vsr_quality);
+            QString part = QStringLiteral("RTX VSR %1").arg(QLatin1String(name));
             switch (vsr_status_state.loadRelaxed()) {
             case 1:
+                part += using_vfx
+                    ? tr(" VFX %1%").arg(vsr_status_strength.loadRelaxed()) : QStringLiteral(" NGX");
+                if (vsr_status_strength_fallback.loadRelaxed())
+                    part += tr(" (strength unavailable; 100%)");
                 if (rtx_vsr->gpuTimeMs() > 0.0f)
                     part += QStringLiteral(" %1 ms").arg(rtx_vsr->gpuTimeMs(), 0, 'f', 1);
                 break;
@@ -8140,6 +8179,7 @@ void QmlMainWindow::render()
     std::array<uint64_t, kRtxVsrMaxMixFrames> vsr_signatures;
     bool vsr_applied = false;
     const int rtx_vsr_quality = rtx_vsr && has_settings ? settings->GetRtxVsrQuality() : 0;
+    const int rtx_vsr_strength = has_settings ? settings->GetRtxVsrStrength() : 100;
     // Not after neural rendering upscaled the frame (it already is near the window size).
     if (!fg_override && !nr_upscaled && rtx_vsr_quality > 0 && nvidia_card && stream_active &&
         rtx_vsr->ensureInitialized(placebo_vulkan)) {
@@ -8150,7 +8190,7 @@ void QmlMainWindow::render()
             uint64_t upscaled_signature = 0;
             if (direct_render_frame.num_planes > 0 &&
                 rtx_vsr->process(&direct_render_frame, direct_signature, vsr_out_w, vsr_out_h,
-                                 rtx_vsr_quality, &upscaled, &upscaled_signature)) {
+                                 rtx_vsr_quality, rtx_vsr_strength, &upscaled, &upscaled_signature)) {
                 direct_render_frame = upscaled;
                 vsr_applied = true;
             }
@@ -8158,7 +8198,7 @@ void QmlMainWindow::render()
             vsr_applied = frame_mix.num_frames > 0;
             for (int i = 0; i < frame_mix.num_frames && vsr_applied; i++) {
                 vsr_applied = rtx_vsr->process(frame_mix.frames[i], frame_mix.signatures[i],
-                                               vsr_out_w, vsr_out_h, rtx_vsr_quality,
+                                               vsr_out_w, vsr_out_h, rtx_vsr_quality, rtx_vsr_strength,
                                                &vsr_frames[i], &vsr_signatures[i]);
                 vsr_frame_ptrs[i] = &vsr_frames[i];
             }
@@ -8331,6 +8371,9 @@ void QmlMainWindow::render()
     if (!fg_override) {
         const bool vsr_wanted = rtx_vsr && rtx_vsr_quality > 0 && nvidia_card && stream_active;
         vsr_status_quality.storeRelaxed(vsr_wanted ? rtx_vsr_quality : 0);
+        vsr_status_backend.storeRelaxed(vsr_applied ? static_cast<int>(rtx_vsr->backend()) : 0);
+        vsr_status_strength.storeRelaxed(vsr_applied ? rtx_vsr->effectiveStrength() : 100);
+        vsr_status_strength_fallback.storeRelaxed(vsr_applied && rtx_vsr->strengthFallback());
         vsr_status_state.storeRelaxed(vsr_applied ? 1 : vsr_wanted && nr_upscaled ? 4
             : vsr_wanted && rtx_vsr->modeFailed(rtx_vsr_quality) ? 3 : 2);
     }

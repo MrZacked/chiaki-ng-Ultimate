@@ -81,7 +81,8 @@ on request:
 The script downloads NVIDIA's official `nvidia-vfx` 0.2.0.0 package from
 `pypi.nvidia.com` (about 420 MB, checked against its SHA-256) and keeps only
 `NVVideoEffects.dll`, `NVCVImage.dll`, `nvVFXVideoFrameGeneration.dll`,
-`cudart64_12.dll`, `nvngx_vsr.dll` 1.8.3 and NVIDIA's license files (NVIDIA's
+`cudart64_12.dll`, `nvngx_vsr.dll` 1.8.3, the `nvVFXVideoSuperRes.dll` and
+`nvngxruntime.dll` wrappers for optional VSR strength, and NVIDIA's license files (NVIDIA's
 terms apply). When that `nvngx_vsr.dll` is newer than one next to `chiaki.exe`,
 RTX VSR uses it too, which enables the Artifact Reduction and Streaming modes.
 

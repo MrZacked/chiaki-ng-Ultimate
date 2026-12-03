@@ -269,10 +269,8 @@ jobs:
           $env:PATH = "${{ github.workspace }}\${{ env.dep_folder }}\bin;${env:VCPKG_INSTALLED_DIR}\${{ env.triplet }}\bin;$env:PATH"
           ctest --test-dir build --build-config Release --output-on-failure
 
-      # Console test of the frame generation backends (gui/tools/fgdx12test.cpp); a failure here
-      # must not stop the application package.
-      - name: Build the frame generation test tool
-        continue-on-error: true
+      # This tool also exercises the production VSR backend on a local GPU.
+      - name: Build the frame generation and VSR test tool
         run: |
           cmake --build build --config Release --target chiaki-fgdx12test
 

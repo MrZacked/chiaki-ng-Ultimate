@@ -10,6 +10,7 @@ pypi.nvidia.com, checks its SHA-256, and copies out only what chiaki-ng uses:
 
   NVVideoEffects.dll, NVCVImage.dll, nvVFXVideoFrameGeneration.dll,
   cudart64_12.dll   - NVIDIA VFG (Video Frame Generation)
+  nvVFXVideoSuperRes.dll, nvngxruntime.dll - optional VSR strength control
   nvngx_vsr.dll     - RTX Video Super Resolution 1.8.3 (all modes)
 
 plus NVIDIA's license files. By running it you accept NVIDIA's license terms
@@ -32,7 +33,7 @@ $ErrorActionPreference = 'Stop'
 $WheelName = 'nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl'
 $WheelUrl = "https://pypi.nvidia.com/nvidia-vfx/$WheelName"
 $WheelSha256 = 'cebaa12411f7e22b39293205c5c4d07b8073d14ca1e0e7727ee4375207a36445'
-$Dlls = @('NVVideoEffects.dll', 'NVCVImage.dll', 'nvVFXVideoFrameGeneration.dll', 'cudart64_12.dll', 'nvngx_vsr.dll')
+$Dlls = @('NVVideoEffects.dll', 'NVCVImage.dll', 'nvVFXVideoFrameGeneration.dll', 'cudart64_12.dll', 'nvngx_vsr.dll', 'nvVFXVideoSuperRes.dll', 'nvngxruntime.dll')
 
 function Finish([int]$code) {
     if (-not $NoPause) {
@@ -99,13 +100,19 @@ try {
     }
 
     Write-Host ''
-    Write-Host 'Done. Restart chiaki-ng, then pick "NVIDIA VFG" under Frame Generation.' -ForegroundColor Green
+    Write-Host 'Done. Restart chiaki-ng, then select NVIDIA VFG or try VSR strength below 100%.' -ForegroundColor Green
     $result = 0
 } catch {
     Write-Host ''
     Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
     $result = 1
 } finally {
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
+    # Only remove this invocation's generated temporary directory.
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    $resolvedWork = [IO.Path]::GetFullPath($work)
+    if ($resolvedWork.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        [IO.Path]::GetFileName($resolvedWork) -like 'chiaki-vfx-*') {
+        Remove-Item -LiteralPath $resolvedWork -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 Finish $result

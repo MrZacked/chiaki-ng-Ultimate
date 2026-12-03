@@ -48,6 +48,7 @@ class StandInSettings : public QObject
     Q_PROPERTY(bool rtxVsrSupported MEMBER vsr_supported CONSTANT)
     Q_PROPERTY(bool rtxVsrExtendedModes MEMBER vsr_extended CONSTANT)
     Q_PROPERTY(int rtxVsrQuality MEMBER vsr_quality NOTIFY changed)
+    Q_PROPERTY(int rtxVsrStrength MEMBER vsr_strength NOTIFY changed)
     Q_PROPERTY(bool ambientBorderSupported MEMBER border_supported CONSTANT)
     Q_PROPERTY(bool ambientBorder MEMBER ambient_border NOTIFY changed)
 
@@ -110,6 +111,7 @@ public:
     bool vsr_supported = true;
     bool vsr_extended = true;
     int vsr_quality = 0;
+    int vsr_strength = 100;
     bool border_supported = true;
     bool ambient_border = false;
 
@@ -366,7 +368,7 @@ int main(int argc, char **argv)
     check(!img.isNull() && img.height() + 1 >= panel->height() * view.devicePixelRatio(),
           qPrintable(QString("screenshot %1x%2 covers the whole panel").arg(img.width()).arg(img.height())));
     check(!img.isNull() && img.save(shot), qPrintable("screenshot " + shot));
-    // Eye Candy tab: 0 RTX VSR, 1 generated frame clean-up, 2 stats style, 3 stats position, 4 border.
+    // Eye Candy tab: VSR, strength, clean-up, stats style/position, border.
     key(Qt::Key_Tab);
     check(panel->property("tab").toInt() == 1 && row() == 0, "Tab: Eye Candy, first row (RTX Video Super Resolution)");
     key(Qt::Key_Right);
@@ -384,6 +386,17 @@ int main(int argc, char **argv)
     emit S.changed();
     settle();
     key(Qt::Key_Down);
+    check(row() == 1, "VSR strength is reachable for an upscale mode");
+    for (int i = 0; i < 5; i++) key(Qt::Key_Left);
+    check(S.vsr_strength == 75, "VSR strength: keyboard selects measured 75% candidate");
+    key(Qt::Key_Backspace);
+    check(S.vsr_strength == 100, "VSR strength: Backspace restores NGX default");
+    S.vsr_quality = 11;
+    emit S.changed();
+    settle();
+    panel->setProperty("currentRow", 0);
+    key(Qt::Key_Down);
+    check(row() == 2, "VSR strength is skipped for unsupported artifact reduction modes");
     key(Qt::Key_Right);
     check(S.fg_cleanup == 1, "Generated frame clean-up: Protect HUD and text");
     key(Qt::Key_Down);
@@ -417,9 +430,9 @@ int main(int argc, char **argv)
     key(Qt::Key_Down);
     check(panel->property("tab").toInt() == 0 && row() == 11, "AMD: Down from Neural Rendering skips the NVIDIA rows (DLSS upscaling)");
     key(Qt::Key_Tab);
-    check(panel->property("tab").toInt() == 1 && row() == 1, "AMD: Eye Candy starts at the clean-up row (no RTX VSR)");
+    check(panel->property("tab").toInt() == 1 && row() == 2, "AMD: Eye Candy starts at the clean-up row (no RTX VSR)");
     key(Qt::Key_Up);
-    check(row() == 4, "AMD: Up from the first row wraps past RTX VSR to Border fill");
+    check(row() == 5, "AMD: Up from the first row wraps past RTX VSR to Border fill");
     std::printf("-- %d failed\n", g_failed);
     std::printf(g_failed ? "VERDICT: panel checks FAILED\n" : "VERDICT: panel checks passed\n");
     return g_failed ? 1 : 0;

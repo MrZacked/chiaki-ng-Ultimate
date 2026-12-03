@@ -14,11 +14,15 @@
 //              NVIDIA's feature 18 model (0 CC, 1 HT).
 //   --pipeline drives backend 5 and --nr (with --with-fg) the way the renderer pipelines them:
 //              begin(), poll beginDone(), then process() / finish(), with the same checks.
+//   --vsr [--quality 4] [--strength 75] [--require-vfx] [--tune-at K]
+//              checks production VSR interop, pixels, cache, resize and backend switching;
+//              --require-vfx fails if a lower strength falls back to NGX100.
 // For backend 5 and --nr on a GPU without NVIDIA's runtime, NeuralHub's dxgi.dll and
 // neuralhub.ini must sit next to the executable.
 
 #include "framegen.h"
 #include "neuralrender.h"
+#include "rtxvsr.h"
 
 #include <QImage>
 
@@ -101,15 +105,11 @@ struct Rig
         log = pl_log_create(PL_API_VER, &log_params);
         // NGX's Vulkan extensions, optional as in chiaki-ng (RtxVsr::appendRequiredExtensions):
         // without them DLSS Frame Generation through Vulkan (--backend 1) fails with PlatformError.
-        unsigned int ngx_inst_count = 0, ngx_dev_count = 0;
-        const char **ngx_inst = nullptr, **ngx_dev = nullptr;
-        if (NVSDK_NGX_FAILED(NVSDK_NGX_VULKAN_RequiredExtensions(&ngx_inst_count, &ngx_inst, &ngx_dev_count, &ngx_dev))) {
-            ngx_inst_count = ngx_dev_count = 0;
-            ngx_inst = ngx_dev = nullptr;
-        }
+        std::vector<const char *> ngx_inst, ngx_dev;
+        RtxVsr::appendRequiredExtensions(ngx_inst, ngx_dev);
         struct pl_vk_inst_params inst_params = {};
-        inst_params.opt_extensions = ngx_inst;
-        inst_params.num_opt_extensions = static_cast<int>(ngx_inst_count);
+        inst_params.opt_extensions = ngx_inst.data();
+        inst_params.num_opt_extensions = static_cast<int>(ngx_inst.size());
         inst = pl_vk_inst_create(log, &inst_params);
         if (!inst)
             return false;
@@ -118,8 +118,8 @@ struct Rig
             .get_proc_addr = inst->get_proc_addr,
             .allow_software = false,
             PL_VULKAN_DEFAULTS
-            .opt_extensions = ngx_dev,
-            .num_opt_extensions = static_cast<int>(ngx_dev_count),
+            .opt_extensions = ngx_dev.data(),
+            .num_opt_extensions = static_cast<int>(ngx_dev.size()),
         };
         vk = pl_vulkan_create(log, &vulkan_params);
         if (!vk)
@@ -639,17 +639,145 @@ int runNeuralRender(Rig &rig, const std::string &image_path, const std::string &
 
 } // namespace
 
+// Exercise the application's actual VSR class, GPU interop and output cache,
+// without a console, session, user settings or application window.
+static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
+                  bool require_vfx, int tune_at, float scale, const std::string &image_path, const std::string &out_path)
+{
+    QImage image;
+    if (!image_path.empty()) {
+        image = QImage(QString::fromStdString(image_path)).convertToFormat(QImage::Format_RGBA8888);
+        if (image.isNull() || image.width() < 128 || image.height() < 128 || image.width() > 1920 || image.height() > 1080)
+            return 64;
+        w = image.width();
+        h = image.height();
+    }
+    RtxVsr vsr(rig.log);
+    if (!vsr.ensureInitialized(rig.vk))
+        return 3;
+    int failures = 0;
+    auto check = [&](bool ok, const char *name) {
+        std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
+        if (!ok) ++failures;
+    };
+    std::vector<float> previous;
+    uint64_t previous_signature = 0;
+    for (int i = 0; i < frames; ++i) {
+        // Resize and return while retaining the runner, CUDA context and cache.
+        const bool small = i >= frames / 3 && i < 2 * frames / 3;
+        const int iw = small ? std::max(64, w / 2) : w;
+        const int ih = small ? std::max(64, h / 2) : h;
+        if ((rig.w != iw || rig.h != ih) && !rig.resize(iw, ih)) {
+            check(false, "source allocation");
+            break;
+        }
+        if (image.isNull()) {
+            rig.upload(i * 8);
+        } else {
+            const QImage sized = image.scaled(iw, ih, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            rig.uploadRgba(sized.constBits());
+        }
+        const auto source = rig.sourceFrame();
+        const int requested = tune_at >= 0 && i >= tune_at ? 100 : strength;
+        const int ow = int(std::lround(iw * scale)), oh = int(std::lround(ih * scale));
+        pl_frame output = {};
+        uint64_t signature = 0;
+        const auto start = std::chrono::steady_clock::now();
+        if (!vsr.process(&source, uint64_t(i + 1), ow, oh, quality, requested, &output, &signature)) {
+            check(false, "process");
+            break;
+        }
+        const double process_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        check(vsr.effectiveStrength() == (vsr.backend() == RtxVsr::Backend::Vfx ? requested : 100),
+              "reported effective strength");
+        if (require_vfx && requested < 100)
+            check(vsr.backend() == RtxVsr::Backend::Vfx && !vsr.strengthFallback(), "required VFX backend is active");
+        if (requested == 100)
+            check(vsr.backend() == RtxVsr::Backend::Ngx && !vsr.strengthFallback(), "100% preserves NGX");
+        std::vector<float> pixels;
+        if (!rig.readFloat(output, ow, oh, pl_color_space_bt709, pixels)) {
+            check(false, "GPU output readback");
+            break;
+        }
+        const double output_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        double mean = 0.0, mae = 0.0;
+        bool finite = true;
+        for (int y = 0; y < oh; y += 8) {
+            for (int x = 0; x < ow; x += 8) {
+                const float value = pixels[(size_t(y) * ow + x) * 4];
+                finite = finite && std::isfinite(value) && value >= -0.01f && value <= 1.01f;
+                mean += value;
+                mae += std::fabs(value - pattern(int(x / scale), int(y / scale), i * 8) / 255.0);
+            }
+        }
+        const size_t count = size_t((ow + 7) / 8) * ((oh + 7) / 8);
+        mean /= count;
+        mae /= count;
+        std::printf("VSR pixels frame=%d finite=%d mean=%.6f pattern_mae=%.6f\n", i, int(finite), mean, mae);
+        check(finite && (image.isNull() ? mean > 0.1 && mean < 0.95 && mae < 0.08 : mean > 0.0),
+              "finite, nonblack output (moving-pattern accuracy when no image is supplied)");
+        if (i == frames - 1 && !out_path.empty()) {
+            QImage saved(ow, oh, QImage::Format_RGBA8888);
+            for (int y = 0; y < oh; ++y) {
+                auto *row = saved.scanLine(y);
+                for (int x = 0; x < ow * 4; ++x)
+                    row[x] = uint8_t(std::lround(std::max(0.0f, std::min(1.0f, pixels[size_t(y) * ow * 4 + x])) * 255));
+            }
+            check(saved.save(QString::fromStdString(out_path)), "save final production output");
+        }
+        pl_frame cached = {};
+        uint64_t cached_signature = 0;
+        check(vsr.process(&source, uint64_t(i + 1), ow, oh, quality, requested, &cached, &cached_signature)
+                  && cached_signature == signature && cached.planes[0].texture == output.planes[0].texture,
+              "same source/settings reuse cached output");
+        if (requested < 100 && vsr.backend() == RtxVsr::Backend::Vfx) {
+            // Exactly the same source signature must not reuse another strength's output.
+            pl_frame full = {};
+            uint64_t full_signature = 0;
+            std::vector<float> full_pixels;
+            const bool full_ok = vsr.process(&source, uint64_t(i + 1), ow, oh, quality, 100, &full, &full_signature)
+                && rig.readFloat(full, ow, oh, pl_color_space_bt709, full_pixels);
+            check(full_ok && full_signature != signature && full_pixels != pixels, "changing strength invalidates cache and changes pixels");
+            check(vsr.backend() == RtxVsr::Backend::Ngx, "live strength switch returns to NGX");
+            check(vsr.process(&source, uint64_t(i + 1), ow, oh, quality, requested, &output, &cached_signature)
+                      && cached_signature == signature && vsr.backend() == RtxVsr::Backend::Vfx,
+                  "switching back restores correct VFX cache entry");
+        }
+        if (image.isNull() && previous.size() == pixels.size())
+            check(previous != pixels && previous_signature != signature, "new source produces new pixels/signature");
+        previous = std::move(pixels);
+        previous_signature = signature;
+        std::printf("VSR frame=%d size=%dx%d request=%d effective=%d backend=%d fallback=%d gpu_ms=%.3f process_ms=%.3f output_ms=%.3f validation_wall_ms=%.3f\n",
+                    i, iw, ih, requested, vsr.effectiveStrength(), int(vsr.backend()), int(vsr.strengthFallback()), vsr.gpuTimeMs(),
+                    process_ms, output_ms,
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    vsr.destroy();
+    check(vsr.ensureInitialized(rig.vk), "runner reinitializes after explicit destroy");
+    vsr.destroy();
+    std::printf("VERDICT: VSR %s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    // Keep native-backend diagnostics in captured console logs on Windows too.
+    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
+        const QByteArray bytes = message.toLocal8Bit();
+        std::fprintf(stderr, "[qt:%d] %s\n", int(type), bytes.constData());
+        std::fflush(stderr);
+    });
 #if defined(_WIN32)
     // 1 ms timer resolution, as chiaki-ng sets it while streaming (windowsStreamTuning.cpp): waits
     // for Streamline's frames sleep 1 ms at a time.
     timeBeginPeriod(1);
 #endif
     int backend_value = 5, frames = 20, mvx = 8, w = 1920, h = 1080, model = 0, passes = 1, tune_at = -1;
-    bool nr_mode = false, with_fg = false, hdr = false, pipeline = false;
+    bool nr_mode = false, with_fg = false, hdr = false, pipeline = false, vsr_mode = false, require_vfx = false;
+    int quality = 4, strength = 100;
     float scale = 1.0f;
+    float vsr_scale = 2.0f;
     std::string image_path, out_path;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -662,12 +790,30 @@ int main(int argc, char **argv)
         else if (a == "--with-fg") with_fg = true;
         else if (a == "--image" && i + 1 < argc) image_path = argv[++i];
         else if (a == "--out" && i + 1 < argc) out_path = argv[++i];
-        else if (a == "--scale" && i + 1 < argc) scale = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--scale" && i + 1 < argc) vsr_scale = scale = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--hdr") hdr = true;
         else if (a == "--model" && i + 1 < argc) model = std::atoi(argv[++i]);
         else if (a == "--passes" && i + 1 < argc) passes = std::atoi(argv[++i]);
         else if (a == "--tune-at" && i + 1 < argc) tune_at = std::atoi(argv[++i]);
         else if (a == "--pipeline") pipeline = true;
+        else if (a == "--vsr") vsr_mode = true;
+        else if (a == "--quality" && i + 1 < argc) quality = std::atoi(argv[++i]);
+        else if (a == "--strength" && i + 1 < argc) strength = std::atoi(argv[++i]);
+        else if (a == "--require-vfx") require_vfx = true;
+    }
+    if (vsr_mode) {
+        if (nr_mode || w < 128 || h < 128 || w > 1920 || h > 1080 || frames < 6 || frames > 300
+                || !RtxVsr::isValidQuality(quality) || strength < 0 || strength > 100
+                || !std::isfinite(vsr_scale) || vsr_scale <= 1 || vsr_scale > 4)
+            return 64;
+        Rig rig;
+        if (!rig.init()) {
+            rig.destroy();
+            return 3;
+        }
+        const int result = runVsr(rig, w, h, frames, quality, strength, require_vfx, tune_at, vsr_scale, image_path, out_path);
+        rig.destroy();
+        return result;
     }
     if (nr_mode) {
         if (!NeuralRender::compiledIn()) {

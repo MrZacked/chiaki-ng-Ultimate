@@ -3,6 +3,7 @@
 #include "gputimer.h"
 #include "vkguard.h"
 #include "vfg.h"
+#include "vfxvsr.h"
 
 #include <QLoggingCategory>
 #include <QCoreApplication>
@@ -120,6 +121,11 @@ bool RtxVsr::extendedModesAvailable()
     return QVersionNumber::fromString(version) >= QVersionNumber(1, 8, 2);
 }
 
+bool RtxVsr::strengthAvailable()
+{
+    return compiledIn() && VfxVsrRunner::runtimeAvailable();
+}
+
 #if defined(CHIAKI_HAVE_NGX)
 
 #include <vulkan/vulkan.h>
@@ -127,6 +133,7 @@ bool RtxVsr::extendedModesAvailable()
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -182,6 +189,13 @@ struct RtxVsr::Impl
     bool hdr_warned = false;
     int eval_failures = 0;
     bool crashed = false;
+    std::unique_ptr<VfxVsrRunner> vfx;
+    bool vfx_attempted = false;
+    bool vfx_failed = false;
+    std::atomic<Backend> backend { Backend::None };
+    std::atomic<int> effective_strength { 100 };
+    std::atomic<bool> strength_fallback { false };
+    std::atomic<float> gpu_ms { 0.0f };
     // Modes the installed nvngx_vsr.dll / GPU rejected; the others keep working.
     std::array<bool, 32> mode_failed = {};
 
@@ -610,6 +624,7 @@ void RtxVsr::Impl::shutdown()
 {
     if (vk && vkWaitSemaphores)
         waitDone(done_value);
+    vfx.reset();
     // After NGX crashed, its objects are left alone rather than released.
     if (feature && !crashed)
         NVSDK_NGX_VULKAN_ReleaseFeature(feature);
@@ -640,6 +655,11 @@ void RtxVsr::Impl::shutdown()
     pl_renderer_destroy(&renderer);
     in_value = out_value = done_value = 0;
     initialized = false;
+    vfx_attempted = vfx_failed = false;
+    backend = Backend::None;
+    effective_strength = 100;
+    strength_fallback = false;
+    gpu_ms = 0.0f;
     vk = nullptr;
     gpu = nullptr;
 }
@@ -672,6 +692,11 @@ void RtxVsr::appendRequiredExtensions(std::vector<const char *> &instance_exts,
         append_unique(instance_exts, inst[i]);
     for (unsigned int i = 0; i < dev_count; i++)
         append_unique(device_exts, dev[i]);
+    // Optional VFX strength uses the same Win32 Vulkan/CUDA sharing as VFG.
+#ifdef _WIN32
+    append_unique(device_exts, "VK_KHR_external_memory_win32");
+    append_unique(device_exts, "VK_KHR_external_semaphore_win32");
+#endif
 }
 
 RtxVsr::RtxVsr(pl_log log)
@@ -717,8 +742,12 @@ bool RtxVsr::modeFailed(int quality) const
 
 float RtxVsr::gpuTimeMs() const
 {
-    return impl->timer.averageMs();
+    return impl->gpu_ms.load();
 }
+
+RtxVsr::Backend RtxVsr::backend() const { return impl->backend.load(); }
+int RtxVsr::effectiveStrength() const { return impl->effective_strength.load(); }
+bool RtxVsr::strengthFallback() const { return impl->strength_fallback.load(); }
 
 void RtxVsr::destroy()
 {
@@ -726,10 +755,13 @@ void RtxVsr::destroy()
 }
 
 bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
-                     int out_w, int out_h, int quality,
+                     int out_w, int out_h, int quality, int strength,
                      struct pl_frame *out_frame, uint64_t *out_signature)
 {
     Impl &d = *impl;
+    d.backend = Backend::None;
+    d.effective_strength = 100;
+    d.strength_fallback = false;
     if (!d.initialized || !src || src->num_planes <= 0)
         return false;
     if (pl_color_space_is_hdr(&src->color)) {
@@ -745,7 +777,7 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
     const int in_h = static_cast<int>(std::lround(std::fabs(pl_rect_h(src->crop))));
     if (in_w <= 0 || in_h <= 0)
         return false;
-    if (!isValidQuality(quality) || d.mode_failed[static_cast<size_t>(quality)])
+    if (!isValidQuality(quality) || strength < 0 || strength > 100)
         return false;
     if (keepsResolution(quality)) {
         out_w = in_w;
@@ -757,11 +789,30 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
             return false;
     }
 
-    // Mix the target geometry into the key so a resize never reuses stale output.
-    const uint64_t key = signature
+    bool use_vfx = strength < 100 && ((quality >= 1 && quality <= 4) || quality == 19) && !d.vfx_failed;
+    if (use_vfx && !d.vfx_attempted) {
+        d.vfx_attempted = true;
+        d.vfx = std::make_unique<VfxVsrRunner>(d.vk, d.vkGetDeviceProcAddr);
+        if (!d.vfx->init()) {
+            // Keep a failed runner alive until shutdown; it owns any partially
+            // initialized external allocations and performs guarded cleanup.
+            d.vfx_failed = true;
+            use_vfx = false;
+            qCWarning(chiakiGui) << "[rtx-vsr] VFX strength could not initialize; using NGX at 100%";
+        }
+    }
+    if (!use_vfx && d.mode_failed[static_cast<size_t>(quality)])
+        return false;
+    auto cache_key = [&](bool vfx) {
+        // Geometry, model, actual strength and backend all affect the output.
+        return signature
         ^ (static_cast<uint64_t>(out_w) * 0x9E3779B97F4A7C15ull)
         ^ (static_cast<uint64_t>(out_h) << 32)
-        ^ (static_cast<uint64_t>(quality) << 56);
+        ^ (static_cast<uint64_t>(quality) << 56)
+        ^ (static_cast<uint64_t>(vfx ? strength : 100) << 48)
+        ^ (vfx ? 0xD6E8FEB86659FD93ull : 0);
+    };
+    uint64_t key = cache_key(use_vfx);
 
     auto fill_frame = [&](Impl::CacheEntry &entry) {
         entry.last_use = ++d.use_counter;
@@ -776,6 +827,10 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
         out_frame->color = pl_color_space_bt709;
         out_frame->crop = { 0.0f, 0.0f, static_cast<float>(entry.image.w), static_cast<float>(entry.image.h) };
         *out_signature = entry.key;
+        d.backend = use_vfx ? Backend::Vfx : Backend::Ngx;
+        d.effective_strength = use_vfx ? strength : 100;
+        d.strength_fallback = !use_vfx && strength < 100;
+        d.gpu_ms = use_vfx ? d.vfx->gpuTimeMs() : d.timer.averageMs();
     };
 
     for (auto &entry : d.cache) {
@@ -812,7 +867,19 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
         entry.key = 0;
         return false;
     }
-    if (!d.evaluate(entry.image, in_w, in_h, quality)) {
+    bool evaluated = false;
+    if (use_vfx) {
+        evaluated = d.vfx->process(d.input.tex, entry.image.tex, quality, strength);
+        if (!evaluated) {
+            d.vfx_failed = true;
+            use_vfx = false;
+            key = cache_key(false);
+            entry.key = key;
+        }
+    }
+    if (!evaluated && !d.mode_failed[static_cast<size_t>(quality)])
+        evaluated = d.evaluate(entry.image, in_w, in_h, quality);
+    if (!evaluated) {
         entry.key = 0;
         if (d.crashed) {
             qCWarning(chiakiGui) << "[rtx-vsr] Disabling RTX Video Super Resolution for this session";
@@ -831,7 +898,7 @@ bool RtxVsr::process(const struct pl_frame *src, uint64_t signature,
         return false;
     }
     d.eval_failures = 0;
-    entry.done_value = d.done_value;
+    entry.done_value = use_vfx ? 0 : d.done_value;
     fill_frame(entry);
     return true;
 }
@@ -848,7 +915,10 @@ bool RtxVsr::ensureInitialized(pl_vulkan) { return false; }
 bool RtxVsr::failed() const { return true; }
 bool RtxVsr::modeFailed(int) const { return true; }
 float RtxVsr::gpuTimeMs() const { return 0.0f; }
+RtxVsr::Backend RtxVsr::backend() const { return Backend::None; }
+int RtxVsr::effectiveStrength() const { return 100; }
+bool RtxVsr::strengthFallback() const { return false; }
 void RtxVsr::destroy() {}
-bool RtxVsr::process(const struct pl_frame *, uint64_t, int, int, int, struct pl_frame *, uint64_t *) { return false; }
+bool RtxVsr::process(const struct pl_frame *, uint64_t, int, int, int, int, struct pl_frame *, uint64_t *) { return false; }
 
 #endif // CHIAKI_HAVE_NGX
