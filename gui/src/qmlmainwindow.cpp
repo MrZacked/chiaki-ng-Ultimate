@@ -7152,6 +7152,10 @@ void QmlMainWindow::render()
         if (reset_direct_frame && frame_gen)
             frame_gen->reset();
         if (reset_direct_frame) {
+            // The direct-frame reset also starts a new neural history. Its
+            // instance can survive a session change at the same dimensions.
+            if (neural_render)
+                neural_render->resetHistory();
             pl_unmap_avframe(placeboGpu(), &direct_frame);
             direct_frame = {};
         }
