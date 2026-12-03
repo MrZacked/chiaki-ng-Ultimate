@@ -713,6 +713,7 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
         const size_t count = size_t((ow + 7) / 8) * ((oh + 7) / 8);
         mean /= count;
         mae /= count;
+        std::printf("VSR pixels frame=%d finite=%d mean=%.6f pattern_mae=%.6f\n", i, int(finite), mean, mae);
         check(finite && (image.isNull() ? mean > 0.1 && mean < 0.95 && mae < 0.2 : mean > 0.0),
               "finite, nonblack output (moving-pattern accuracy when no image is supplied)");
         if (i == frames - 1 && !out_path.empty()) {
