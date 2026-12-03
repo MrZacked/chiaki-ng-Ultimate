@@ -30,7 +30,7 @@ Rectangle {
     property int currentRow: 0
     readonly property var rtxRows: [rowEnable, rowModel, rowPasses, rowPerPass, rowPass, rowPreset,
         rowIntensity, rowStructure, rowTone, rowMask, rowSkin, rowUpscale, rowSharpness, rowStats, rowFrameGen]
-    readonly property var candyRows: [rowVsr, rowCleanup, rowStatsStyle, rowStatsPosition, rowBorder]
+    readonly property var candyRows: [rowVsr, rowVsrStrength, rowCleanup, rowStatsStyle, rowStatsPosition, rowBorder]
     readonly property var rows: tab === 0 ? rtxRows : candyRows
     readonly property var presetNames: [qsTr("Default"), qsTr("Natural"), qsTr("Cinematic")]
     // The extended DLL gate permits experimental requests; it does not prove model support.
@@ -605,9 +605,27 @@ Rectangle {
             onPick: (i) => Chiaki.settings.rtxVsrQuality = panel.vsrModes[i]
         }
         PanelRow {
+            id: rowVsrStrength
+            objectName: "vsrStrengthRow"
+            visible: panel.tab === 1 && Chiaki.settings.rtxVsrSupported && panel.nvidia
+            enabled: (Chiaki.settings.rtxVsrQuality >= 1 && Chiaki.settings.rtxVsrQuality <= 4) || Chiaki.settings.rtxVsrQuality === 19
+            selected: panel.tab === 1 && panel.currentRow === 1
+            onActivated: panel.select(rowVsrStrength)
+            label: qsTr("VSR strength (VFX below 100%)")
+            kind: 1
+            from: 0
+            to: 100
+            stepSize: 5
+            value: Chiaki.settings.rtxVsrStrength
+            valueText: qsTr("%1%").arg(value.toFixed(0))
+            onStep: (dir) => Chiaki.settings.rtxVsrStrength = Math.max(0, Math.min(100, Chiaki.settings.rtxVsrStrength + dir * 5))
+            onSetTo: (v) => Chiaki.settings.rtxVsrStrength = Math.round(v)
+            onReset: Chiaki.settings.rtxVsrStrength = 100
+        }
+        PanelRow {
             id: rowCleanup
             visible: panel.tab === 1 && Chiaki.settings.frameGenSupported
-            selected: panel.tab === 1 && panel.currentRow === 1
+            selected: panel.tab === 1 && panel.currentRow === 2
             onActivated: panel.select(rowCleanup)
             label: qsTr("Generated frame clean-up")
             model: [qsTr("Off"), qsTr("Protect HUD and text"), qsTr("HUD, text + keep detail")]
@@ -618,7 +636,7 @@ Rectangle {
         PanelRow {
             id: rowStatsStyle
             visible: panel.tab === 1
-            selected: panel.tab === 1 && panel.currentRow === 2
+            selected: panel.tab === 1 && panel.currentRow === 3
             onActivated: panel.select(rowStatsStyle)
             label: qsTr("Stats overlay style")
             model: [qsTr("Mini"), qsTr("Compact"), qsTr("Default"), qsTr("Full")]
@@ -629,7 +647,7 @@ Rectangle {
         PanelRow {
             id: rowStatsPosition
             visible: panel.tab === 1
-            selected: panel.tab === 1 && panel.currentRow === 3
+            selected: panel.tab === 1 && panel.currentRow === 4
             onActivated: panel.select(rowStatsPosition)
             label: qsTr("Stats overlay position")
             model: [qsTr("Top left"), qsTr("Top center"), qsTr("Top right"),
@@ -642,7 +660,7 @@ Rectangle {
         PanelRow {
             id: rowBorder
             visible: panel.tab === 1 && Chiaki.settings.ambientBorderSupported
-            selected: panel.tab === 1 && panel.currentRow === 4
+            selected: panel.tab === 1 && panel.currentRow === 5
             onActivated: panel.select(rowBorder)
             label: qsTr("Border fill")
             model: [qsTr("Black"), qsTr("Ambient (blurred picture)")]
