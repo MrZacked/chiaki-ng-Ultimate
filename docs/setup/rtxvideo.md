@@ -71,10 +71,11 @@ for Upscale Low through Ultra and HighBitrate Ultra. Other modes retain NGX at
 100%; their strength control is disabled. A value of 0 is the weakest effect,
 not VSR Off.
 
-Install the optional [NVIDIA Video Effects runtime](framegen.md#nvidia-video-frame-generation-vfg)
+Install the optional [NVIDIA Video Effects runtime](framegen.md#nvidia-vfg-windows-experimental)
 with the existing download script/settings button. It must include
-`NVVideoEffects.dll`, `NVCVImage.dll`, `nvVFXVideoSuperRes.dll` and the matching
-models. The full runtime is discovered through `CHIAKI_VFX_PATH`, a local `vfx`
+`NVVideoEffects.dll`, `NVCVImage.dll`, `nvVFXVideoSuperRes.dll`, `nvngxruntime.dll`,
+`nvngx_vsr.dll` and the matching models. Run the updated script again if an
+older download lacks the two wrapper DLLs. The full runtime is discovered through `CHIAKI_VFX_PATH`, a local `vfx`
 folder, the per-user runtime folder, `NV_VIDEO_EFFECTS_PATH` or NVIDIA's default
 installation. No VFX runtime DLLs are bundled with the app.
 
