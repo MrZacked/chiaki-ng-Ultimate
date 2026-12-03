@@ -700,7 +700,7 @@ bool VfxVsrRunner::process(pl_tex input, pl_tex output, int quality, int strengt
     const bool ok = d.process(input, output, quality, strength);
     if (!ok) {
         d.dead = true;
-        qCWarning(chiakiGui) << "[rtx-vsr] VFX strength unavailable for this session, reverting to NGX at 100%";
+        qCWarning(chiakiGui) << "[rtx-vsr] VFX strength unavailable until chiaki-ng restarts, reverting to NGX at 100%";
     }
     return ok;
 }

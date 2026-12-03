@@ -84,7 +84,7 @@ Check **Active** status rather than assuming the requested strength ran:
 - `VFX 75%` means the optional backend produced the displayed upscaled frame.
 - `NGX (strength unavailable; 100%)` means VFX could not run and NGX full
   strength was used. Check the log for the runtime/GPU failure. An optional
-  runtime failure disables that backend for the session; restart the stream
+  runtime failure disables that backend until the app restarts; restart chiaki-ng
   after correcting the installation.
 - Idle, unsupported and neural-upscaling-bypassed states still mean VSR did
   not process that frame.
