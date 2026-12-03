@@ -761,6 +761,12 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    // Keep native-backend diagnostics in captured console logs on Windows too.
+    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
+        const QByteArray bytes = message.toLocal8Bit();
+        std::fprintf(stderr, "[qt:%d] %s\n", int(type), bytes.constData());
+        std::fflush(stderr);
+    });
 #if defined(_WIN32)
     // 1 ms timer resolution, as chiaki-ng sets it while streaming (windowsStreamTuning.cpp): waits
     // for Streamline's frames sleep 1 ms at a time.
