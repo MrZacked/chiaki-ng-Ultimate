@@ -133,6 +133,11 @@ target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec F
 target_link_libraries(chiaki PkgConfig::LIBPLACEBO placebo-libav-impl)
 
 target_link_libraries(chiaki chiaki-lib)
+# Explicit GPU regression target; no live stream or vendor model is needed.
+# Kept out of default/CTest runs because CI may have no Vulkan compute device.
+add_executable(chiaki-fgfixuptest EXCLUDE_FROM_ALL tools/fgfixuptest.cpp src/fgfixup.cpp)
+target_include_directories(chiaki-fgfixuptest PRIVATE include)
+target_link_libraries(chiaki-fgfixuptest PkgConfig::LIBPLACEBO Qt::Core)
 if(WIN32)
 	# Stream tuning: MMCSS (avrt) and timer resolution (winmm); version for reading nvngx_vsr.dll file version.
 	target_link_libraries(chiaki avrt winmm version)
