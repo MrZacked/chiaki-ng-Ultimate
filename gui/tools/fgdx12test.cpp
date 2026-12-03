@@ -674,6 +674,7 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
             check(false, "process");
             break;
         }
+        const double process_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         check(vsr.effectiveStrength() == (vsr.backend() == RtxVsr::Backend::Vfx ? requested : 100),
               "reported effective strength");
         if (require_vfx && requested < 100)
@@ -685,6 +686,7 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
             check(false, "GPU output readback");
             break;
         }
+        const double output_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         double mean = 0.0, mae = 0.0;
         bool finite = true;
         for (int y = 0; y < oh; y += 8) {
@@ -721,8 +723,9 @@ static int runVsr(Rig &rig, int w, int h, int frames, int quality, int strength,
             check(previous != pixels && previous_signature != signature, "new source produces new pixels/signature");
         previous = std::move(pixels);
         previous_signature = signature;
-        std::printf("VSR frame=%d size=%dx%d request=%d effective=%d backend=%d fallback=%d gpu_ms=%.3f wall_ms=%.3f\n",
+        std::printf("VSR frame=%d size=%dx%d request=%d effective=%d backend=%d fallback=%d gpu_ms=%.3f process_ms=%.3f output_ms=%.3f validation_wall_ms=%.3f\n",
                     i, iw, ih, requested, vsr.effectiveStrength(), int(vsr.backend()), int(vsr.strengthFallback()), vsr.gpuTimeMs(),
+                    process_ms, output_ms,
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
     vsr.destroy();
