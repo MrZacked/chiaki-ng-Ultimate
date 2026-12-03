@@ -125,7 +125,7 @@ struct VfxVsrRunner::Impl
     VkSemaphore sem = VK_NULL_HANDLE, sem_in = VK_NULL_HANDLE, sem_out = VK_NULL_HANDLE;
     uint64_t value = 0, submitted_value = 0, in_value = 0, out_value = 0;
 
-    HMODULE cuda_dll = nullptr, cv_dll = nullptr, vfx_dll = nullptr;
+    HMODULE cuda_dll = nullptr, cv_dll = nullptr, vfx_dll = nullptr, feature_dll = nullptr;
     cu::Result (__stdcall *cuInit)(unsigned) = nullptr;
     cu::Result (__stdcall *cuDeviceGetCount)(int *) = nullptr;
     cu::Result (__stdcall *cuDeviceGet)(cu::Device *, int) = nullptr;
@@ -324,7 +324,8 @@ bool VfxVsrRunner::Impl::loadRuntime(const QString &root)
     if (!matched) { qCWarning(chiakiGui) << "[rtx-vsr] VFX: no CUDA device matches the Vulkan LUID"; return false; }
     QDirIterator it(root, { QStringLiteral("nvVFXVideoSuperRes.dll") }, QDir::Files, QDirIterator::Subdirectories);
     if (!it.hasNext()) return false;
-    const QString feature = QDir::toNativeSeparators(QFileInfo(it.next()).absolutePath());
+    const QString feature_path = QDir::toNativeSeparators(it.next());
+    const QString feature = QDir::toNativeSeparators(QFileInfo(feature_path).absolutePath());
     // Match the existing VFG runtime discovery and feature lookup convention.
     if (qEnvironmentVariableIsEmpty("NV_VIDEO_EFFECTS_PATH")) qputenv("NV_VIDEO_EFFECTS_PATH", root.toUtf8());
     AddDllDirectory(reinterpret_cast<const wchar_t *>(root.utf16()));
@@ -335,6 +336,14 @@ bool VfxVsrRunner::Impl::loadRuntime(const QString &root)
     cv_dll = LoadLibraryExW(reinterpret_cast<const wchar_t *>(cv_path.utf16()), nullptr, flags);
     vfx_dll = LoadLibraryExW(reinterpret_cast<const wchar_t *>(vfx_path.utf16()), nullptr, flags);
     if (!cv_dll || !vfx_dll) return false;
+    // The SDK may use legacy LoadLibrary internally. Preload this feature and
+    // its adjacent nvngxruntime.dll explicitly, without changing the process's
+    // default DLL search policy or relying on a developer SDK in PATH.
+    feature_dll = LoadLibraryExW(reinterpret_cast<const wchar_t *>(feature_path.utf16()), nullptr, flags);
+    if (!feature_dll) {
+        qCWarning(chiakiGui) << "[rtx-vsr] VFX: could not load" << feature_path << "Windows error" << GetLastError();
+        return false;
+    }
 #define VFX_API(name_) bind(vfx_dll, name_, #name_)
     VFX_API(NvVFX_CreateEffect); VFX_API(NvVFX_DestroyEffect);
     VFX_API(NvVFX_SetU32); VFX_API(NvVFX_GetU32);
@@ -640,7 +649,10 @@ VfxVsrRunner::~VfxVsrRunner()
 bool VfxVsrRunner::Impl::init()
 {
     Impl &d = *this;
-    if (!d.cuOk(d.cuStreamCreate(&d.stream, 1), "cuStreamCreate")) return false;
+    // Preserve legacy-stream dependencies, as in the validated SDK probe.
+    // With VFX1.3 a nonblocking stream returned the previous picture even
+    // after cuStreamSynchronize, including a black first picture on resize.
+    if (!d.cuOk(d.cuStreamCreate(&d.stream, 0), "cuStreamCreate")) return false;
     for (auto &event : d.events) if (!d.cuOk(d.cuEventCreate(&event, 0), "cuEventCreate")) return false;
     union pl_handle handle = {};
     pl_vulkan_sem_params params = {};
