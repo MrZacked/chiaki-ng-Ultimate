@@ -38,6 +38,19 @@ add_test(NAME unit COMMAND chiaki-unit)
 
 target_link_libraries(chiaki-unit chiaki-lib munit)
 
+if(CHIAKI_ENABLE_GUI)
+	find_package(Threads REQUIRED)
+	add_executable(chiaki-framehandofftest ../gui/tools/framehandofftest.cpp)
+	target_include_directories(chiaki-framehandofftest PRIVATE ../gui/include)
+	target_link_libraries(chiaki-framehandofftest Threads::Threads)
+	add_test(NAME frame-handoff COMMAND chiaki-framehandofftest)
+	add_executable(chiaki-audiobuffertest ../gui/tools/audiobufferstatstest.cpp)
+	target_include_directories(chiaki-audiobuffertest PRIVATE ../gui/include)
+	add_test(NAME audio-buffer-stats COMMAND chiaki-audiobuffertest)
+	# Workflows building the core regression target also build its GUI-boundary checks.
+	add_dependencies(chiaki-unit chiaki-framehandofftest chiaki-audiobuffertest)
+endif()
+
 if(CHIAKI_ENABLE_FFMPEG_DECODER)
 	target_link_libraries(chiaki-unit FFMPEG::avcodec FFMPEG::avutil)
 endif()
