@@ -47,7 +47,6 @@ struct chiaki_ffmpeg_decoder_t
 	ChiakiFfmpegFrameAvailable frame_available_cb;
 	void *frame_available_cb_user;
 	int32_t frames_lost;
-	bool frame_recovered;
 	int32_t session_bitrate_kbps;
 	int64_t synthetic_packet_pts;
 	AVRational synthetic_time_base;
@@ -60,6 +59,7 @@ struct chiaki_ffmpeg_decoder_t
 	{
 		int64_t pts;
 		size_t size;
+		bool recovered;
 	} packet_sizes[CHIAKI_FFMPEG_PACKET_SIZE_HISTORY];
 	unsigned int packet_size_next;
 };
