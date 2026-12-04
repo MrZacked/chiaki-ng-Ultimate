@@ -51,6 +51,8 @@ class StandInSettings : public QObject
     Q_PROPERTY(int rtxVsrStrength MEMBER vsr_strength NOTIFY changed)
     Q_PROPERTY(bool ambientBorderSupported MEMBER border_supported CONSTANT)
     Q_PROPERTY(bool ambientBorder MEMBER ambient_border NOTIFY changed)
+    Q_PROPERTY(bool hqDebandingAvailable MEMBER hq_debanding_available NOTIFY changed)
+    Q_PROPERTY(bool preserveFineTexture MEMBER preserve_texture NOTIFY changed)
 
 public:
     StandInSettings()
@@ -114,6 +116,8 @@ public:
     int vsr_strength = 100;
     bool border_supported = true;
     bool ambient_border = false;
+    bool hq_debanding_available = true;
+    bool preserve_texture = false;
 
 signals:
     void neuralRenderChanged();
@@ -408,6 +412,21 @@ int main(int argc, char **argv)
     key(Qt::Key_Down);
     key(Qt::Key_Return);
     check(S.ambient_border, "Border fill: Ambient");
+    key(Qt::Key_Down);
+    check(row() == 6, "HQ fine-texture control is reachable after Border fill");
+    key(Qt::Key_Right);
+    check(S.preserve_texture, "Fine-texture control enables HQ debanding bypass");
+    key(Qt::Key_Left);
+    check(!S.preserve_texture, "Fine-texture control restores HQ defaults");
+    S.hq_debanding_available = false;
+    emit S.changed();
+    settle();
+    panel->setProperty("currentRow", 5);
+    key(Qt::Key_Down);
+    check(row() == 0, "Custom/non-HQ renderer skips the fine-texture override");
+    S.hq_debanding_available = true;
+    emit S.changed();
+    settle();
     fit();
     QString candy = shot;
     candy.replace(".png", "_candy.png");
@@ -432,7 +451,7 @@ int main(int argc, char **argv)
     key(Qt::Key_Tab);
     check(panel->property("tab").toInt() == 1 && row() == 2, "AMD: Eye Candy starts at the clean-up row (no RTX VSR)");
     key(Qt::Key_Up);
-    check(row() == 5, "AMD: Up from the first row wraps past RTX VSR to Border fill");
+    check(row() == 6, "AMD: Up from the first row wraps to the HQ fine-texture control");
     std::printf("-- %d failed\n", g_failed);
     std::printf(g_failed ? "VERDICT: panel checks FAILED\n" : "VERDICT: panel checks passed\n");
     return g_failed ? 1 : 0;

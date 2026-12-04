@@ -953,6 +953,27 @@ DialogView {
 
                     Label {
                         Layout.alignment: Qt.AlignRight
+                        visible: Chiaki.settings.hqDebandingAvailable
+                        text: qsTr("Preserve fine texture:")
+                    }
+
+                    C.CheckBox {
+                        visible: Chiaki.settings.hqDebandingAvailable
+                        text: qsTr("Skip HQ debanding and grain")
+                        checked: Chiaki.settings.preserveFineTexture
+                        onToggled: Chiaki.settings.preserveFineTexture = checked
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Keeps the High Quality preset while skipping its final debanding and grain. Can reduce added smoothing and noise on fine textures, but may reveal banding. Does not change Neural Rendering, VSR strength or sharpening. Custom renderer settings remain separate.")
+                    }
+
+                    Label {
+                        visible: Chiaki.settings.hqDebandingAvailable
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("(Off)")
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignRight
                         text: qsTr("Sharpening (AMD RCAS):")
                     }
 

@@ -49,6 +49,27 @@ DialogView {
 
             Label {
                 Layout.alignment: Qt.AlignRight
+                visible: Chiaki.settings.hqDebandingAvailable
+                text: qsTr("Preserve fine texture:")
+            }
+
+            C.CheckBox {
+                visible: Chiaki.settings.hqDebandingAvailable
+                text: qsTr("Skip HQ debanding and grain")
+                checked: Chiaki.settings.preserveFineTexture
+                onToggled: Chiaki.settings.preserveFineTexture = checked
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Skips final HQ debanding and grain without changing the preset's other filters, Neural Rendering or VSR strength. Can preserve faint texture and reduce added noise, but may reveal banding. Does not override Custom renderer settings.")
+            }
+
+            Label {
+                visible: Chiaki.settings.hqDebandingAvailable
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("(Off)")
+            }
+
+            Label {
+                Layout.alignment: Qt.AlignRight
                 visible: Chiaki.settings.rtxVsrSupported
                 text: qsTr("RTX Video Super Resolution:")
             }
