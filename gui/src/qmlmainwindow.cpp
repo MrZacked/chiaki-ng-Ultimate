@@ -7037,6 +7037,8 @@ void QmlMainWindow::render()
     }
 
     struct pl_render_params params = *render_params;
+    if (render_params == &pl_render_high_quality_params && settings && settings->GetPreserveFineTexture())
+        params.deband_params = nullptr;
     params.frame_mixer = effectiveFrameMixerConfig(&params);
     const bool content_timed = params.frame_mixer == nullptr;
     const bool mixer_active = params.frame_mixer != nullptr;

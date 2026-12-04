@@ -61,6 +61,7 @@ class QmlSettings : public QObject
     Q_PROPERTY(uint customResolutionWidth READ customResolutionWidth WRITE setCustomResolutionWidth NOTIFY customResolutionWidthChanged)
     Q_PROPERTY(uint customResolutionHeight READ customResolutionHeight WRITE setCustomResolutionHeight NOTIFY customResolutionHeightChanged)
     Q_PROPERTY(int videoPreset READ videoPreset WRITE setVideoPreset NOTIFY videoPresetChanged)
+    Q_PROPERTY(bool hqDebandingAvailable READ hqDebandingAvailable NOTIFY videoPresetChanged)
     Q_PROPERTY(int rendererBackend READ rendererBackend WRITE setRendererBackend NOTIFY rendererBackendChanged)
     Q_PROPERTY(float sZoomFactor READ sZoomFactor WRITE setSZoomFactor NOTIFY sZoomFactorChanged)
     Q_PROPERTY(int packetLossReportedMax READ packetLossReportedMax WRITE setPacketLossReportedMax NOTIFY packetLossReportedMaxChanged)
@@ -125,6 +126,7 @@ class QmlSettings : public QObject
 	Q_PROPERTY(int frameGenVfgMode READ frameGenVfgMode WRITE setFrameGenVfgMode NOTIFY frameGenVfgModeChanged)
 	Q_PROPERTY(bool ambientBorder READ ambientBorder WRITE setAmbientBorder NOTIFY ambientBorderChanged)
 	Q_PROPERTY(int rcasStrength READ rcasStrength WRITE setRcasStrength NOTIFY rcasStrengthChanged)
+	Q_PROPERTY(bool preserveFineTexture READ preserveFineTexture WRITE setPreserveFineTexture NOTIFY preserveFineTextureChanged)
 	Q_PROPERTY(bool ambientBorderSupported READ ambientBorderSupported CONSTANT)
 	Q_PROPERTY(bool frameGenFlowHighQuality READ frameGenFlowHighQuality WRITE setFrameGenFlowHighQuality NOTIFY frameGenFlowHighQualityChanged)
 	Q_PROPERTY(int frameGenDlssMotion READ frameGenDlssMotion WRITE setFrameGenDlssMotion NOTIFY frameGenDlssMotionChanged)
@@ -348,6 +350,7 @@ public:
 
     int videoPreset() const;
     void setVideoPreset(int preset);
+    bool hqDebandingAvailable() const;
 
     int rendererBackend() const;
     void setRendererBackend(int backend);
@@ -426,6 +429,8 @@ public:
     bool ambientBorder() const;
     int rcasStrength() const;
     void setRcasStrength(int strength);
+    bool preserveFineTexture() const;
+    void setPreserveFineTexture(bool enabled);
     void setAmbientBorder(bool enabled);
     bool ambientBorderSupported() const;
     bool frameGenFlowHighQuality() const;
@@ -707,6 +712,7 @@ signals:
     void vfgRuntimeDownloadStateChanged();
     void ambientBorderChanged();
     void rcasStrengthChanged();
+    void preserveFineTextureChanged();
     void resolutionLocalPS4Changed();
     void resolutionRemotePS4Changed();
     void resolutionLocalPS5Changed();

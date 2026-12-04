@@ -704,6 +704,18 @@ void QmlSettings::setVideoPreset(int preset)
     emit videoPresetChanged();
 }
 
+bool QmlSettings::hqDebandingAvailable() const
+{
+    switch (settings->GetPlaceboPreset()) {
+    case PlaceboPreset::HighQuality:
+    case PlaceboPreset::HighQualitySpatial:
+    case PlaceboPreset::HighQualityAdvancedSpatial:
+        return true;
+    default:
+        return false;
+    }
+}
+
 int QmlSettings::rendererBackend() const
 {
     return static_cast<int>(settings->GetRenderBackend());
@@ -1346,6 +1358,19 @@ void QmlSettings::setRcasStrength(int strength)
         return;
     settings->SetRcasStrength(strength);
     emit rcasStrengthChanged();
+}
+
+bool QmlSettings::preserveFineTexture() const
+{
+    return settings->GetPreserveFineTexture();
+}
+
+void QmlSettings::setPreserveFineTexture(bool enabled)
+{
+    if (enabled == settings->GetPreserveFineTexture())
+        return;
+    settings->SetPreserveFineTexture(enabled);
+    emit preserveFineTextureChanged();
 }
 
 bool QmlSettings::ambientBorder() const

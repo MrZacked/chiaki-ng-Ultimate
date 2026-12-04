@@ -590,6 +590,8 @@ class Settings : public QObject
 		// AMD RCAS sharpening of the final image: 0 = off, 1-100 = strength in percent
 		int GetRcasStrength() const { return qBound(0, settings.value("settings/rcas_strength", 0).toInt(), 100); }
 		void SetRcasStrength(int strength) { settings.setValue("settings/rcas_strength", qBound(0, strength, 100)); }
+		bool GetPreserveFineTexture() const { return settings.value("settings/preserve_fine_texture", false).toBool(); }
+		void SetPreserveFineTexture(bool enabled) { settings.setValue("settings/preserve_fine_texture", enabled); }
 		// Fill the empty border around the video (ultrawide displays, Zoom off)
 		// with a blurred copy of the picture instead of black.
 		bool GetAmbientBorder() const { return settings.value("settings/ambient_border", false).toBool(); }
