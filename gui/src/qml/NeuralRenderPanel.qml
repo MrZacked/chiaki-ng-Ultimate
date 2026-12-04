@@ -30,7 +30,7 @@ Rectangle {
     property int currentRow: 0
     readonly property var rtxRows: [rowEnable, rowModel, rowPasses, rowPerPass, rowPass, rowPreset,
         rowIntensity, rowStructure, rowTone, rowMask, rowSkin, rowUpscale, rowSharpness, rowStats, rowFrameGen]
-    readonly property var candyRows: [rowVsr, rowVsrStrength, rowCleanup, rowStatsStyle, rowStatsPosition, rowBorder]
+    readonly property var candyRows: [rowVsr, rowVsrStrength, rowCleanup, rowStatsStyle, rowStatsPosition, rowBorder, rowTexture]
     readonly property var rows: tab === 0 ? rtxRows : candyRows
     readonly property var presetNames: [qsTr("Default"), qsTr("Natural"), qsTr("Cinematic")]
     // The extended DLL gate permits experimental requests; it does not prove model support.
@@ -667,6 +667,18 @@ Rectangle {
             index: Chiaki.settings.ambientBorder ? 1 : 0
             onStep: Chiaki.settings.ambientBorder = !Chiaki.settings.ambientBorder
             onPick: (i) => Chiaki.settings.ambientBorder = i === 1
+        }
+
+        PanelRow {
+            id: rowTexture
+            visible: panel.tab === 1 && Chiaki.settings.hqDebandingAvailable
+            selected: panel.tab === 1 && panel.currentRow === 6
+            onActivated: panel.select(rowTexture)
+            label: qsTr("Preserve fine texture")
+            model: [qsTr("Off"), qsTr("On (may reveal banding)")]
+            index: Chiaki.settings.preserveFineTexture ? 1 : 0
+            onStep: Chiaki.settings.preserveFineTexture = !Chiaki.settings.preserveFineTexture
+            onPick: (i) => Chiaki.settings.preserveFineTexture = i === 1
         }
 
         Item { implicitHeight: 4 }
