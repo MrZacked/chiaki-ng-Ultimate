@@ -167,6 +167,21 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 				CHIAKI_LOGW(video_receiver->log, "Error sending corrupt frame.");
 		}
 
+		// Entirely absent frames never reach the frame processor. Count them
+		// once, after the previous partial frame has accounted for itself.
+		if(video_receiver->frame_index_cur >= 0)
+		{
+			ChiakiSeqNum16 next_received = (ChiakiSeqNum16)(video_receiver->frame_index_cur + 1);
+			if(chiaki_seq_num_16_gt(frame_index, next_received))
+			{
+				int32_t lost = (ChiakiSeqNum16)(frame_index - next_received);
+				chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+				video_receiver->frames_lost += lost;
+				video_receiver->frames_lost_total += lost;
+				chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+			}
+		}
+
 		video_receiver->frame_index_cur = frame_index;
 		err = chiaki_frame_processor_alloc_frame(&video_receiver->frame_processor, packet);
 		if(err != CHIAKI_ERR_SUCCESS)
@@ -229,10 +244,9 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				event.video_fec_failure.idr_request_sent = idr_request_sent;
 				chiaki_session_send_event(video_receiver->session, &event);
 			}
-		int32_t lost = video_receiver->frame_index_cur - next_frame_expected + 1;
 		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
-		video_receiver->frames_lost += lost;
-		video_receiver->frames_lost_total += lost;
+		video_receiver->frames_lost++;
+		video_receiver->frames_lost_total++;
 		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 		video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 	}
