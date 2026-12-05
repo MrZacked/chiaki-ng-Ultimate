@@ -43,7 +43,6 @@
 #define TAKION_INBOUND_STREAMS 0x64
 
 #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
-#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 6 // => 64 entries
 #define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
 #define TAKION_SEND_BUFFER_SIZE 16
 
@@ -1784,7 +1783,7 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	bool *initialized = &takion->video_queue_initialized;
 	int64_t *head_wait = &takion->video_queue_head_wait_start_us;
 	uint64_t *head_wait_seq_num = &takion->video_queue_head_wait_seq_num;
-	size_t size_exp = TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP;
+	size_t size_exp = CHIAKI_TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP;
 
 	if(!*initialized)
 	{

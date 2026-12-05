@@ -39,7 +39,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *de
 	decoder->frame_available_cb_user = frame_available_cb_user;
 	decoder->hdr_enabled = codec == CHIAKI_CODEC_H265_HDR;
 	decoder->frames_lost = 0;
-	decoder->frame_recovered = false;
 	decoder->synthetic_packet_pts = 0;
 	memset(decoder->packet_sizes, 0, sizeof(decoder->packet_sizes));
 	decoder->packet_size_next = 0;
@@ -142,7 +141,6 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 
 	chiaki_mutex_lock(&decoder->mutex);
 	decoder->frames_lost += frames_lost;
-	decoder->frame_recovered = frame_recovered;
 	if(decoder->synthetic_last_sample_time_us)
 	{
 		double observed_duration_us = (double)(chiaki_time_now_monotonic_us() - decoder->synthetic_last_sample_time_us);
@@ -201,6 +199,7 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 #endif
 	decoder->packet_sizes[decoder->packet_size_next].pts = packet->pts;
 	decoder->packet_sizes[decoder->packet_size_next].size = buf_size;
+	decoder->packet_sizes[decoder->packet_size_next].recovered = frame_recovered;
 	decoder->packet_size_next = (decoder->packet_size_next + 1) % CHIAKI_FFMPEG_PACKET_SIZE_HISTORY;
 	decoder->synthetic_packet_pts += synthetic_duration_pts;
 	int r;
@@ -280,14 +279,10 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 	}
 	*frames_lost = decoder->frames_lost;
 	bool recovered = false;
-	if(frame && decoder->frame_recovered)
-	{
-		recovered = true;
-		decoder->frame_recovered = false;
-		frame->decode_error_flags |= 1;
-	}
 	decoder->frames_lost = 0;
 	size_t packet_size = 0;
+	// Decoding may be delayed or reject a packet without producing a picture.
+	// Use the returned frame's metadata, not the last packet submitted.
 	if(frame && frame->pts != AV_NOPTS_VALUE)
 	{
 		for(unsigned int i = 0; i < CHIAKI_FFMPEG_PACKET_SIZE_HISTORY; i++)
@@ -295,10 +290,13 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 			if(decoder->packet_sizes[i].pts == frame->pts && decoder->packet_sizes[i].size)
 			{
 				packet_size = decoder->packet_sizes[i].size;
+				recovered = decoder->packet_sizes[i].recovered;
 				break;
 			}
 		}
 	}
+	if(recovered)
+		frame->decode_error_flags |= FF_DECODE_ERROR_INVALID_BITSTREAM;
 	AVRational pkt_timebase = decoder->codec_context->pkt_timebase;
 	AVRational ctx_timebase = decoder->codec_context->time_base;
 	AVRational framerate = decoder->codec_context->framerate;
