@@ -4,6 +4,7 @@
 #include "settings.h"
 #include "repeatcadence.h"
 #include "neuralrender.h"
+#include "fgoutputqueue.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -283,7 +284,7 @@ private:
     void beginFrame();
     void endFrame();
     void render();
-    // Pipelined frame generation (fg_pipe_stage): queues the Vulkan side of every step whose
+    // Pipelined frame generation: queues the Vulkan side of every step whose
     // D3D12 side is done (all of them when `drain`), moving the stage on.
     void fgPipeAdvance(bool drain);
     void fgPipeCancel();
@@ -463,7 +464,6 @@ private:
     bool neural_render_active = false;
     FrameGen *frame_gen = nullptr;
     // Frames still to be presented for the last stream frame: generated ones first, the real one last.
-    std::vector<struct pl_frame> fg_pending_frames;
     int fg_active_multiplier = 1;
     int fg_active_cadence = 1;
     int fg_last_backend = 0;
@@ -473,17 +473,10 @@ private:
     // meanwhile instead of being dropped. The Vulkan work that waits for a D3D12 result is
     // only queued once that result is done (or once nothing else is left to present), so it
     // never holds up a present on libplacebo's queue.
-    enum class FgPipeStage {
-        Idle,
-        Taken,        // the frame is mapped in direct_frame, its work not started (or failed)
-        NeuralRender, // DLSS 5 begun on direct_frame
-        FrameGen,     // DLSS FG begun on fg_pipe_fg_src
-        Ready,        // its frames are in fg_pipe_outputs
-    };
-    FgPipeStage fg_pipe_stage = FgPipeStage::Idle;
+    using FgPipeStage = FgOutputQueue<struct pl_frame>::PipeStage;
+    FgOutputQueue<struct pl_frame> fg_output_queue;
     NeuralRender::Options fg_pipe_nr_options;
     struct pl_frame fg_pipe_fg_src = {};
-    std::vector<struct pl_frame> fg_pipe_outputs;
     int fg_pipe_multiplier = 1;
     int fg_pipe_cadence = 1;
     int fg_pipe_out_w = 0;

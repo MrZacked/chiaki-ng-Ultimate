@@ -1,5 +1,6 @@
 #include "latestframehandoff.h"
 #include "repeatcadence.h"
+#include "fgoutputqueue.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -164,13 +165,81 @@ static void producerConsumerRace()
     check(Frame::live == 0, "threaded replacement/consumption releases every frame");
 }
 
+static void generatedOutputLifetime()
+{
+    struct Texture { bool alive = true; int session = 1; };
+    struct BorrowedFrame { Texture *texture; int id; };
+    using Outputs = FgOutputQueue<BorrowedFrame>;
+    using Stage = Outputs::PipeStage;
+    Texture old_texture, new_texture;
+    new_texture.session = 2;
+    Outputs outputs;
+
+    // NR activation replaces the FG backend. Retire all borrowed references
+    // before destroying that owner, including a completed pipeline's outputs.
+    outputs.pending = {{&old_texture, 1}};
+    outputs.ready = {{&old_texture, 2}};
+    outputs.stage = Stage::Ready;
+    outputs.recordSize(1920, 1080);
+    outputs.discard();
+    old_texture.alive = false;
+    auto selected = outputs.select(false, false, true);
+    check(!selected.override && outputs.pending.empty() && outputs.ready.empty(), "backend replacement retires every borrowed output before selection");
+    check(!outputs.canPipelineAt(1920, 1080), "replacement backend cannot inherit the old allocation dimensions");
+
+    // A reset may be pending while a previous session still has generated
+    // frames to show. Those outputs must never delay or bypass the reset.
+    for (int boundary = 0; boundary < 3; ++boundary) {
+        outputs.pending = {{&old_texture, 3}};
+        outputs.ready = {{&old_texture, 4}};
+        outputs.stage = Stage::NeuralRender;
+        outputs.recordSize(1920, 1080);
+        check(outputs.prepare(boundary != 0, boundary != 1, boundary == 2), "stop, mapping change and pending session reset retire outputs");
+        selected = outputs.select(true, true, true);
+        check(!selected.override && !selected.take && !selected.reprocess && outputs.stage == Stage::Idle,
+              "a boundary cannot advance, present or retry the previous session's pipeline");
+    }
+
+    outputs.pending = {{&new_texture, 5}, {&new_texture, 6}};
+    outputs.recordSize(1920, 1080);
+    check(!outputs.prepare(true, true, false), "ordinary playback retains its pending outputs");
+    selected = outputs.select(true, true, true);
+    check(selected.take && selected.override && selected.frame.id == 5 && selected.frame.texture->alive,
+          "ordinary pipeline starts a source while presenting the oldest live output");
+    outputs.stage = Stage::Taken;
+    check(outputs.canPipelineAt(1920, 1080) && !outputs.canPipelineAt(2560, 1440),
+          "a pipeline may reuse its allocation but cannot resize queued textures");
+    selected = outputs.select(true, true, true);
+    check(selected.override && selected.frame.id == 6 && selected.frame.texture->alive && !selected.take,
+          "resize leaves the source Taken while the remaining live output drains");
+    selected = outputs.select(true, true, true);
+    check(selected.reprocess && !selected.override && outputs.stage == Stage::Idle,
+          "after the last old output the taken source resumes the normal resize path");
+    new_texture.alive = false; // Reallocation is safe only after that drain.
+    outputs.recordSize(2560, 1440);
+    check(outputs.canPipelineAt(2560, 1440), "successful normal processing records the replacement allocation");
+
+    Texture current_texture;
+    outputs.pending = {{&current_texture, 7}, {&current_texture, 8}};
+    selected = outputs.select(true, false, true);
+    check(selected.override && selected.frame.id == 8 && outputs.pending.empty(), "unpipelined arrival still keeps the last real frame");
+    outputs.ready = {{&current_texture, 9}, {&current_texture, 10}};
+    outputs.stage = Stage::Ready;
+    selected = outputs.select(false, true, true);
+    check(selected.override && selected.present && selected.frame.id == 9 && outputs.pending.size() == 1,
+          "completed pipeline keeps generated-before-real presentation order");
+    selected = outputs.select(false, true, true);
+    check(selected.override && selected.frame.id == 10 && outputs.pending.empty(), "completed pipeline presents its real frame last");
+}
+
 int main()
 {
     stalledConsumer();
     cancelledAndReplacedSession();
     cadenceBeforeCoalescing();
     producerConsumerRace();
+    generatedOutputLifetime();
     check(Frame::live == 0, "no frame remains after all tests");
-    std::puts("PASS: bounded notification/ownership, newest timing/recovery, close/cancel/session replacement, source cadence/counters, 20000-frame producer/consumer race");
+    std::puts("PASS: bounded notification/ownership, newest timing/recovery, close/cancel/session replacement, source cadence/counters, 20000-frame producer/consumer race, FG output lifetime/backend/session/resize boundaries");
     return 0;
 }
