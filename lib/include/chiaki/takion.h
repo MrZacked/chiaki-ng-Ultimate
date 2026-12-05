@@ -15,6 +15,9 @@
 
 #include <stdbool.h>
 
+// Bounded video packet reordering, including high-bitrate frame bursts.
+#define CHIAKI_TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 9
+
 #ifdef _WIN32
 #include <winsock2.h>
 #endif

@@ -3,6 +3,7 @@
 #include <munit.h>
 
 #include <chiaki/reorderqueue.h>
+#include <chiaki/takion.h>
 
 #define DROP_RECORD_MAX 16
 
@@ -232,6 +233,99 @@ static MunitParameterEnum wrap_params[] = {
 	{ NULL, NULL }
 };
 
+typedef struct video_reorder_drops_t
+{
+	unsigned count;
+	uint64_t last_seq_num;
+} VideoReorderDrops;
+
+static void video_reorder_drop(uint64_t seq_num, void *elem_user, void *cb_user)
+{
+	VideoReorderDrops *record = cb_user;
+	record->count++;
+	record->last_seq_num = seq_num;
+}
+
+static void video_reorder_pull(ChiakiReorderQueue *queue, ChiakiSeqNum16 start, unsigned *received)
+{
+	uint64_t seq_num;
+	void *user;
+	while(chiaki_reorder_queue_pull(queue, &seq_num, &user))
+	{
+		munit_assert_uint64(seq_num, ==, (ChiakiSeqNum16)(start + *received));
+		munit_assert_uint64((uint64_t)(size_t)user, ==, *received + 1);
+		(*received)++;
+	}
+}
+
+static MunitResult test_video_reorder_burst(const MunitParameter params[], void *test_user)
+{
+	const unsigned frame_units[] = { 144, 384, 512 };
+	for(size_t n=0; n<sizeof(frame_units) / sizeof(frame_units[0]); n++)
+	{
+		for(unsigned delayed=0; delayed<=32; delayed+=32)
+		{
+			const ChiakiSeqNum16 start = UINT16_MAX - 15;
+			ChiakiReorderQueue queue;
+			munit_assert_int(chiaki_reorder_queue_init_16(&queue,
+				CHIAKI_TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP, start), ==, CHIAKI_ERR_SUCCESS);
+			chiaki_reorder_queue_set_drop_strategy(&queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
+			VideoReorderDrops drops = { 0 };
+			chiaki_reorder_queue_set_drop_cb(&queue, video_reorder_drop, &drops);
+			unsigned received = 0;
+			// All packets arrive; a burst can precede the first 32 packets.
+			for(unsigned i=delayed; i<frame_units[n] + delayed; i++)
+			{
+				unsigned unit = i < frame_units[n] ? i : i - frame_units[n];
+				chiaki_reorder_queue_push(&queue, (ChiakiSeqNum16)(start + unit), (void *)(size_t)(unit + 1));
+				video_reorder_pull(&queue, start, &received);
+			}
+			munit_assert_uint(received, ==, frame_units[n]);
+			munit_assert_uint(drops.count, ==, 0);
+			munit_assert_uint64(chiaki_reorder_queue_count(&queue), ==, 0);
+			chiaki_reorder_queue_fini(&queue);
+			munit_assert_uint(drops.count, ==, 0);
+		}
+	}
+	return MUNIT_OK;
+}
+
+static MunitResult test_video_reorder_capacity_drop(const MunitParameter params[], void *test_user)
+{
+	ChiakiReorderQueue queue;
+	munit_assert_int(chiaki_reorder_queue_init_16(&queue,
+		CHIAKI_TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP, 100), ==, CHIAKI_ERR_SUCCESS);
+	chiaki_reorder_queue_set_drop_strategy(&queue, CHIAKI_REORDER_QUEUE_DROP_STRATEGY_BEGIN);
+	VideoReorderDrops drops = { 0 };
+	chiaki_reorder_queue_set_drop_cb(&queue, video_reorder_drop, &drops);
+	const uint64_t capacity = chiaki_reorder_queue_size(&queue);
+	chiaki_reorder_queue_push(&queue, 100, (void *)1);
+	chiaki_reorder_queue_push(&queue, 102, (void *)6);
+	chiaki_reorder_queue_push(&queue, 100 + capacity, (void *)2);
+	munit_assert_uint64(chiaki_reorder_queue_count(&queue), ==, capacity);
+	munit_assert_uint(drops.count, ==, 1);
+	munit_assert_uint64(drops.last_seq_num, ==, 100);
+	chiaki_reorder_queue_push(&queue, 100, (void *)3); // outdated
+	munit_assert_uint(drops.count, ==, 2);
+	chiaki_reorder_queue_push(&queue, 100 + capacity, (void *)4); // duplicate
+	munit_assert_uint(drops.count, ==, 3);
+	chiaki_reorder_queue_push(&queue, 101, (void *)5);
+	uint64_t seq_num;
+	void *user;
+	munit_assert(chiaki_reorder_queue_pull(&queue, &seq_num, &user));
+	munit_assert_uint64(seq_num, ==, 101);
+	munit_assert_uint64((uint64_t)(size_t)user, ==, 5);
+	munit_assert_uint64(chiaki_reorder_queue_count(&queue), ==, capacity - 1);
+	munit_assert(chiaki_reorder_queue_pull(&queue, &seq_num, &user));
+	munit_assert_uint64(seq_num, ==, 102);
+	munit_assert_uint64((uint64_t)(size_t)user, ==, 6);
+	munit_assert_uint64(chiaki_reorder_queue_count(&queue), ==, capacity - 2);
+	chiaki_reorder_queue_fini(&queue);
+	munit_assert_uint(drops.count, ==, 4); // the retained tail is released once
+	munit_assert_uint64(drops.last_seq_num, ==, 100 + capacity);
+	return MUNIT_OK;
+}
+
 static MunitResult test_reorder_queue_drop(const MunitParameter params[], void *test_user)
 {
 	ChiakiReorderQueue queue;
@@ -300,6 +394,22 @@ MunitTest tests_reorder_queue[] = {
 		NULL,
 		MUNIT_TEST_OPTION_NONE,
 		wrap_params
+	},
+	{
+		"/video_reorder_burst",
+		test_video_reorder_burst,
+		NULL,
+		NULL,
+		MUNIT_TEST_OPTION_NONE,
+		NULL
+	},
+	{
+		"/video_reorder_capacity_drop",
+		test_video_reorder_capacity_drop,
+		NULL,
+		NULL,
+		MUNIT_TEST_OPTION_NONE,
+		NULL
 	},
 	{
 		"/reorder_queue_drop",
