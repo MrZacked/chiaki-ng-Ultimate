@@ -7060,6 +7060,24 @@ void QmlMainWindow::render()
     const double vsync_duration = refresh_interval_s;
     const double present_interval_s = refresh_interval_s;
     const bool stream_active = stream_session_active.loadAcquire() != 0;
+    const bool nr_user_off_now = nr_user_off.loadRelaxed() != 0;
+    const bool nr_wanted = neural_render && has_settings && settings->GetNeuralRender() && stream_active && !nr_user_off_now;
+    // Back on after the End key: start a fresh history instead of blending in old frames.
+    if (nr_wanted && nr_user_off_seen)
+        neural_render->resetHistory();
+    // NGX refuses DLSS FG through Vulkan once its D3D12 side is up: before DLSS 5 brings that
+    // side up, let a running Vulkan DLSS FG go. Frame generation below then runs DLSS FG through
+    // the D3D12 bridge.
+    if (nr_wanted && frame_gen && frame_gen->backend() == FrameGen::Backend::Dlss && !FrameGen::d3d12NgxUp()) {
+        fg_output_queue.discard();
+        fgPipeCancel();
+        fg_pipe_allowed = false;
+        fg_active_multiplier = 1;
+        fg_active_cadence = 1;
+        frame_gen->destroy();
+        qCInfo(chiakiGui) << "DLSS 5 starts: DLSS Frame Generation moves from Vulkan to the D3D12 bridge";
+    }
+    nr_user_off_seen = nr_user_off_now;
     const bool timer_owned_playback = stream_active && mixer_active;
     // With frame generation every stream frame is presented as several frames.
     const double present_submit_interval_s = timer_owned_playback
@@ -7093,54 +7111,36 @@ void QmlMainWindow::render()
     struct pl_frame fg_override_frame = {};
     bool fg_override = false;
     bool direct_frame_fresh = false;
-    // Pipelined frame generation (fg_pipe_stage): `fg_pipe_take` maps the waiting stream frame
+    // Pipelined frame generation (fg_output_queue.stage): `fg_pipe_take` maps the waiting stream frame
     // now and starts its work further down, `fg_pipe_present` presents the first frame made
     // from a pipelined stream frame, `fg_pipe_reprocess` sends a taken frame whose pipeline
     // did not get through down the normal path.
     bool fg_pipe_take = false;
     bool fg_pipe_present = false;
     bool fg_pipe_reprocess = false;
-    if (fg_pipe_stage != FgPipeStage::Idle && (!bypass_frame_queue || !stream_active))
+    if (fg_output_queue.prepare(stream_active, bypass_frame_queue, direct_frame_reset.loadAcquire() != 0)) {
         fgPipeCancel();
-    if (fg_pipe_stage != FgPipeStage::Idle)
-        fgPipeAdvance(fg_pending_frames.empty());
-    if (bypass_frame_queue && !fg_pending_frames.empty()) {
+        fg_pipe_allowed = false;
+        fg_active_multiplier = 1;
+        fg_active_cadence = 1;
+    }
+    if (fg_output_queue.stage != FgPipeStage::Idle)
+        fgPipeAdvance(fg_output_queue.pending.empty());
+    if (bypass_frame_queue) {
         bool incoming_waiting = false;
         {
             QMutexLocker locker(&direct_frame_mutex);
             incoming_waiting = direct_pending_frame != nullptr;
         }
-        // (RTX VSR, which has no D3D12 half, is checked where the frame's work starts.)
-        if (incoming_waiting && fg_pipe_stage == FgPipeStage::Idle && fg_pipe_allowed && fgPipeEnabled()) {
-            // Start the new stream frame's DLSS work now and keep presenting the frames
-            // generated from the last one while the D3D12 side runs.
-            fg_pipe_take = true;
-            fg_override_frame = fg_pending_frames.front();
-            fg_pending_frames.erase(fg_pending_frames.begin());
-        } else if (incoming_waiting && fg_pipe_stage == FgPipeStage::Idle) {
-            // A new stream frame is already waiting: drop the remaining
-            // generated frames but still show the real one.
-            fg_override_frame = fg_pending_frames.back();
-            fg_pending_frames.clear();
-        } else {
-            // (With a pipelined stream frame in flight its frames follow these.)
-            fg_override_frame = fg_pending_frames.front();
-            fg_pending_frames.erase(fg_pending_frames.begin());
+        const auto selection = fg_output_queue.select(incoming_waiting, fg_pipe_allowed, fgPipeEnabled());
+        fg_override_frame = selection.frame;
+        fg_override = selection.override;
+        fg_pipe_take = selection.take;
+        fg_pipe_present = selection.present;
+        if (selection.reprocess) {
+            fgPipeCancel();
+            fg_pipe_reprocess = direct_frame.num_planes > 0;
         }
-        fg_override = true;
-    } else if (bypass_frame_queue && fg_pipe_stage == FgPipeStage::Ready && !fg_pipe_outputs.empty()) {
-        // Every frame of the last stream frame is out: the pipelined one's frames follow.
-        fg_pending_frames = std::move(fg_pipe_outputs);
-        fg_pipe_outputs.clear();
-        fg_pipe_stage = FgPipeStage::Idle;
-        fg_override_frame = fg_pending_frames.front();
-        fg_pending_frames.erase(fg_pending_frames.begin());
-        fg_pipe_present = true;
-        fg_override = true;
-    } else if (bypass_frame_queue && fg_pipe_stage != FgPipeStage::Idle) {
-        // Taken, but its pipeline failed: the normal path below handles it.
-        fgPipeCancel();
-        fg_pipe_reprocess = direct_frame.num_planes > 0;
     }
     // Maps the waiting stream frame (if any) into direct_frame; true when it did.
     auto take_incoming_frame = [&]() {
@@ -7184,7 +7184,7 @@ void QmlMainWindow::render()
     };
     if (fg_pipe_take) {
         if (take_incoming_frame())
-            fg_pipe_stage = FgPipeStage::Taken;
+            fg_output_queue.stage = FgPipeStage::Taken;
         else
             fg_pipe_take = false;
     }
@@ -7995,24 +7995,6 @@ void QmlMainWindow::render()
     bool nr_upscaled = false;
     int nr_out_h = 0;
     bool nr_hdr = false;
-    const bool nr_user_off_now = nr_user_off.loadRelaxed() != 0;
-    const bool nr_wanted = neural_render && has_settings && settings->GetNeuralRender() && stream_active && !nr_user_off_now;
-    // Back on after the End key: start a fresh history instead of blending in old frames.
-    if (nr_wanted && nr_user_off_seen)
-        neural_render->resetHistory();
-    // NGX refuses DLSS FG through Vulkan once its D3D12 side is up: before DLSS 5 brings that
-    // side up, let a running Vulkan DLSS FG go. Frame generation below then runs DLSS FG through
-    // the D3D12 bridge.
-    if (nr_wanted && frame_gen && frame_gen->backend() == FrameGen::Backend::Dlss && !FrameGen::d3d12NgxUp()) {
-        fg_pending_frames.clear();
-        fgPipeCancel();
-        fg_pipe_allowed = false;
-        fg_active_multiplier = 1;
-        fg_active_cadence = 1;
-        frame_gen->destroy();
-        qCInfo(chiakiGui) << "DLSS 5 starts: DLSS Frame Generation moves from Vulkan to the D3D12 bridge";
-    }
-    nr_user_off_seen = nr_user_off_now;
     // The DLSS 5 controls (NVIDIA), read again whenever the settings change.
     if (has_settings) {
         const uint32_t tuning_rev = settings->GetNeuralRenderTuningRevision();
@@ -8070,10 +8052,10 @@ void QmlMainWindow::render()
         fg_status_refresh_hz.storeRelaxed(static_cast<int>(std::lround(refresh_hz)));
         return multiplier;
     };
-    // Pipelined frame generation: start the stream frame taken above (fg_pipe_stage). Its
+    // Pipelined frame generation: start the stream frame taken above (fg_output_queue.stage). Its
     // DLSS 5 (or, without it, its DLSS FG) is queued on D3D12 now; the rest follows in
     // fgPipeAdvance() while this render presents a frame generated from the last one.
-    if (fg_pipe_take && fg_pipe_stage == FgPipeStage::Taken && frame_gen && has_settings) {
+    if (fg_pipe_take && fg_output_queue.stage == FgPipeStage::Taken && frame_gen && has_settings) {
         const int cadence = fg_source_cadence.loadRelaxed();
         const double source_interval_s = stream_interval_s * cadence;
         const int multiplier = qMin(plan_fg_multiplier(cadence, source_interval_s, refresh_rate),
@@ -8090,11 +8072,15 @@ void QmlMainWindow::render()
         const bool nr_will_upscale = nr_on && pipe_nr_options.out_width > 0 && neural_render->canUpscale();
         const bool vsr_would_run = rtx_vsr && nvidia_card && settings->GetRtxVsrQuality() > 0 && !rtx_vsr->failed() &&
                                    !nr_will_upscale;
-        // Fewer than 2 frames, RTX VSR, or a failure: the frame stays Taken and goes down the
-        // normal path once the last stream frame's frames are out.
+        // Fewer than 2 frames, RTX VSR, a resize or a failure: the frame stays Taken and goes
+        // down the normal path once the last stream frame's frames are out.
         if (vsr_would_run) {
             fg_pipe_allowed = false;
-        } else if (multiplier >= 2 && frame_gen->backend() == FrameGen::Backend::Dlss12) {
+        } else if (multiplier >= 2 && frame_gen->backend() == FrameGen::Backend::Dlss12 &&
+                   fg_output_queue.canPipelineAt(static_cast<int>(lroundf(fabsf(pl_rect_w(target_frame.crop)))),
+                                                 static_cast<int>(lroundf(fabsf(pl_rect_h(target_frame.crop)))))) {
+            // Resizing FrameGen frees every queued output texture. Keep this
+            // source Taken until the old outputs drain, then resize normally.
             fg_pipe_multiplier = multiplier;
             fg_pipe_cadence = cadence;
             fg_pipe_out_w = static_cast<int>(lroundf(fabsf(pl_rect_w(target_frame.crop))));
@@ -8111,12 +8097,12 @@ void QmlMainWindow::render()
 #endif
                 fg_pipe_nr_options = pipe_nr_options;
                 if (neural_render->begin(&direct_frame, direct_frame_serial, fg_pipe_nr_options))
-                    fg_pipe_stage = FgPipeStage::NeuralRender;
+                    fg_output_queue.stage = FgPipeStage::NeuralRender;
             } else {
                 fg_pipe_fg_src = direct_frame;
                 if (frame_gen->begin(&fg_pipe_fg_src, fg_pipe_out_w, fg_pipe_out_h, fg_pipe_multiplier,
                                      fg_pipe_interval_ms))
-                    fg_pipe_stage = FgPipeStage::FrameGen;
+                    fg_output_queue.stage = FgPipeStage::FrameGen;
             }
         }
     }
@@ -8231,7 +8217,7 @@ void QmlMainWindow::render()
     const int fg_backend = frame_gen && has_settings ? settings->GetFrameGenBackend() : 0;
     if (fg_backend != fg_last_backend) {
         fg_last_backend = fg_backend;
-        fg_pending_frames.clear();
+        fg_output_queue.pending.clear();
         fgPipeCancel();
         fg_pipe_allowed = false;
         fg_active_multiplier = 1;
@@ -8305,7 +8291,8 @@ void QmlMainWindow::render()
                     fg_crash_guard_armed = false;
                 }
                 direct_render_frame = fg_outputs.front();
-                fg_pending_frames.assign(fg_outputs.begin() + 1, fg_outputs.end());
+                fg_output_queue.pending.assign(fg_outputs.begin() + 1, fg_outputs.end());
+                fg_output_queue.recordSize(fg_out_w, fg_out_h);
                 if (fg_active_multiplier != multiplier || fg_active_cadence != cadence)
                     qCInfo(chiakiGui).nospace() << "Frame generation active: " << FrameGen::backendName(backend_choice)
                                       << " " << multiplier << "x"
@@ -8324,7 +8311,7 @@ void QmlMainWindow::render()
             qCInfo(chiakiGui) << "Frame generation inactive";
             fg_active_multiplier = 1;
             fg_active_cadence = 1;
-            fg_pending_frames.clear();
+            fg_output_queue.pending.clear();
         }
     }
     if (fg_pipe_present) {
@@ -8341,7 +8328,7 @@ void QmlMainWindow::render()
         }
         fg_active_multiplier = fg_pipe_multiplier;
         fg_active_cadence = fg_pipe_cadence;
-        if (!fg_pending_frames.empty() && fg_crash_guard_armed && ++fg_crash_guard_good_frames >= 120) {
+        if (!fg_output_queue.pending.empty() && fg_crash_guard_armed && ++fg_crash_guard_good_frames >= 120) {
             QFile::remove(frameGenCrashGuardPath());
             fg_crash_guard_armed = false;
         }
@@ -8441,7 +8428,7 @@ void QmlMainWindow::render()
     schedulePostSwapchainRecreateRefresh();
     // Frames left over from frame generation (and a pipelined stream frame's) are presented
     // by the next renders.
-    if (!fg_pending_frames.empty() || fg_pipe_stage != FgPipeStage::Idle)
+    if (!fg_output_queue.pending.empty() || fg_output_queue.stage != FgPipeStage::Idle)
         scheduleUpdate(false, UpdateRequestReason::PendingFrame);
 }
 
@@ -8455,14 +8442,13 @@ bool QmlMainWindow::fgPipeEnabled()
 void QmlMainWindow::fgPipeCancel()
 {
     // A begun DLSS 5 / DLSS FG call nobody collects is dropped by their next call.
-    fg_pipe_stage = FgPipeStage::Idle;
-    fg_pipe_outputs.clear();
+    fg_output_queue.cancelPipeline();
     fg_pipe_fg_src = {};
 }
 
 void QmlMainWindow::fgPipeAdvance(bool drain)
 {
-    if (fg_pipe_stage == FgPipeStage::NeuralRender && (drain || !neural_render || neural_render->beginDone())) {
+    if (fg_output_queue.stage == FgPipeStage::NeuralRender && (drain || !neural_render || neural_render->beginDone())) {
         struct pl_frame rendered = {};
         uint64_t rendered_signature = 0;
         const bool nr_ok = neural_render && direct_frame.num_planes > 0 &&
@@ -8479,22 +8465,22 @@ void QmlMainWindow::fgPipeAdvance(bool drain)
         nr_status_hdr.storeRelaxed(nr_ok && pl_color_space_is_hdr(&rendered.color) ? 1 : 0);
         if (!nr_ok) {
             // The normal path retries it (and counts the failure) with the frame as it is.
-            fg_pipe_stage = FgPipeStage::Taken;
+            fg_output_queue.stage = FgPipeStage::Taken;
             return;
         }
         fg_pipe_fg_src = rendered;
-        fg_pipe_stage = frame_gen && frame_gen->begin(&fg_pipe_fg_src, fg_pipe_out_w, fg_pipe_out_h,
-                                                      fg_pipe_multiplier, fg_pipe_interval_ms)
+        fg_output_queue.stage = frame_gen && frame_gen->begin(&fg_pipe_fg_src, fg_pipe_out_w, fg_pipe_out_h,
+                                                            fg_pipe_multiplier, fg_pipe_interval_ms)
             ? FgPipeStage::FrameGen
             : FgPipeStage::Taken;
     }
-    if (fg_pipe_stage == FgPipeStage::FrameGen && (drain || !frame_gen || frame_gen->beginDone())) {
+    if (fg_output_queue.stage == FgPipeStage::FrameGen && (drain || !frame_gen || frame_gen->beginDone())) {
         std::vector<struct pl_frame> outputs;
         if (frame_gen && frame_gen->finish(outputs) && !outputs.empty()) {
-            fg_pipe_outputs = std::move(outputs);
-            fg_pipe_stage = FgPipeStage::Ready;
+            fg_output_queue.ready = std::move(outputs);
+            fg_output_queue.stage = FgPipeStage::Ready;
         } else {
-            fg_pipe_stage = FgPipeStage::Taken;
+            fg_output_queue.stage = FgPipeStage::Taken;
         }
     }
 }
