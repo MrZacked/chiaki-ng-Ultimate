@@ -259,6 +259,76 @@ static MunitResult test_loss_advances_decoder_pts(const MunitParameter params[],
 }
 #endif
 
+
+static void video_p_packet(VideoFixture *fixture, uint16_t index)
+{
+	/* Minimal P slice header for receiver classification only. No decoded
+	 * picture is claimed by this callback-state test. */
+	uint8_t data[32] = {0,0,0,0,0,1,2,1,0xd0};
+	unsigned bit = 5 + fixture->receiver.bitstream.h265.sps.log2_max_pic_order_cnt_lsb_minus4 + 4;
+	data[8 + bit / 8] |= (uint8_t)(1u << (7 - bit % 8));
+	ChiakiTakionAVPacket packet = {0};
+	packet.is_video = true; packet.frame_index = index; packet.data = data;
+	packet.data_size = sizeof(data); packet.units_in_frame_total = 1;
+	chiaki_video_receiver_av_packet(&fixture->receiver, &packet);
+}
+
+static MunitResult test_idr_callback_rejection(const MunitParameter params[], void *user)
+{
+	(void)params; (void)user;
+	VideoFixture fixture;
+	video_init(&fixture);
+	video_packet(&fixture, 1, 0, 0);
+	/* Manual RequestIDR sets the same state even when IDR-on-FEC is off. */
+	chiaki_video_receiver_set_waiting_for_idr(&fixture.receiver, true);
+	fixture.reject_next = true;
+	video_packet(&fixture, 2, 0, 0);
+	munit_assert_true(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+	munit_assert_int(fixture.receiver.frame_index_prev_complete, ==, 1);
+	video_p_packet(&fixture, 3);
+	munit_assert_int(fixture.callbacks, ==, 2);
+	video_packet(&fixture, 4, 0, 0);
+	munit_assert_false(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+	munit_assert_int(fixture.receiver.frame_index_prev_complete, ==, 4);
+	video_p_packet(&fixture, 5);
+	munit_assert_int(fixture.callbacks, ==, 4);
+	chiaki_video_receiver_fini(&fixture.receiver);
+	return MUNIT_OK;
+}
+
+#if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
+static MunitResult test_idr_rejected_by_ffmpeg(const MunitParameter params[], void *user)
+{
+	(void)params; (void)user;
+	VideoFixture fixture;
+	ChiakiFfmpegDecoder decoder;
+	video_init(&fixture);
+	munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, &fixture.log, CHIAKI_CODEC_H265,
+		60, NULL, NULL, frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+	fixture.decoder = &decoder;
+	video_packet(&fixture, 1, 0, 0);
+	int32_t lost;
+	ChiakiFfmpegFrame first = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(first.frame);
+	av_frame_free(&first.frame);
+	chiaki_video_receiver_set_waiting_for_idr(&fixture.receiver, true);
+	munit_assert_int(avcodec_send_packet(decoder.codec_context, NULL), ==, 0);
+	video_packet(&fixture, 2, 0, 0);
+	munit_assert_true(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+	munit_assert_int(fixture.receiver.frame_index_prev_complete, ==, 1);
+	avcodec_flush_buffers(decoder.codec_context);
+	video_packet(&fixture, 3, 0, 0);
+	munit_assert_false(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+	munit_assert_int(fixture.receiver.frame_index_prev_complete, ==, 3);
+	ChiakiFfmpegFrame next = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(next.frame);
+	av_frame_free(&next.frame);
+	chiaki_ffmpeg_decoder_fini(&decoder);
+	chiaki_video_receiver_fini(&fixture.receiver);
+	return MUNIT_OK;
+}
+#endif
+
 static char *loss_scenarios[] = {"consecutive", "fec-wrap", "gap", "gap-wrap", "partial-then-gap", "fec-then-gap", NULL};
 static MunitParameterEnum loss_params[] = {{"scenario", loss_scenarios}, {NULL, NULL}};
 static char *healthy_starts[] = {"ordinary", "wrap", NULL};
@@ -268,6 +338,10 @@ static char *pts_scenarios[] = {"fec-wrap", "gap", "rejected-callback", NULL};
 static MunitParameterEnum pts_params[] = {{"scenario", pts_scenarios}, {NULL, NULL}};
 #endif
 static MunitTest tests[] = {
+	{"/idr_callback_rejection", test_idr_callback_rejection, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+#if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
+	{"/idr_rejected_by_ffmpeg", test_idr_rejected_by_ffmpeg, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+#endif
 	{"/loss_accounting", test_loss_accounting, NULL, NULL, MUNIT_TEST_OPTION_NONE, loss_params},
 	{"/callback_rejection", test_callback_rejection, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
 	{"/healthy_ordered", test_healthy_ordered, NULL, NULL, MUNIT_TEST_OPTION_NONE, healthy_params},

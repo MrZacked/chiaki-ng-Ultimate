@@ -256,6 +256,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
+	bool resuming_idr = false;
 
 	ChiakiBitstreamSlice slice;
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
@@ -264,8 +265,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		{
 			if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_I)
 			{
-				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
-				CHIAKI_LOGI(video_receiver->log, "Received IDR frame, resuming decode");
+				resuming_idr = true;
 			}
 			else
 			{
@@ -319,6 +319,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		}
 		else
 		{
+			if(resuming_idr)
+			{
+				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
+				CHIAKI_LOGI(video_receiver->log, "IDR packet accepted by video callback, resuming decode");
+			}
 			add_ref_frame(video_receiver, video_receiver->frame_index_cur);
 			CHIAKI_LOGV(video_receiver->log, "Added reference %c frame %d", slice.slice_type == CHIAKI_BITSTREAM_SLICE_I ? 'I' : 'P', (int)video_receiver->frame_index_cur);
 		}
