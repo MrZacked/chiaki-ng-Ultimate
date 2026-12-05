@@ -270,6 +270,12 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			else
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+				// This picture is intentionally not submitted; preserve its time
+				// period in the next callback just like other receiver drops.
+				chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+				video_receiver->frames_lost++;
+				video_receiver->frames_lost_total++;
+				chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 				return CHIAKI_ERR_SUCCESS;
 			}

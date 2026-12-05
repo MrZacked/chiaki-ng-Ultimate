@@ -329,6 +329,53 @@ static MunitResult test_idr_rejected_by_ffmpeg(const MunitParameter params[], vo
 }
 #endif
 
+
+#if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
+/* Receiver/decoder missed-picture counters include deliberately skipped P
+ * pictures. Congestion feedback uses separate packet statistics. */
+static MunitResult test_wait_period_pts(const MunitParameter params[], void *user)
+{
+	(void)user;
+	bool reject_first = strcmp(munit_parameters_get(params, "mode"), "reject-first") == 0;
+	VideoFixture fixture;
+	ChiakiFfmpegDecoder decoder;
+	video_init(&fixture);
+	munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, &fixture.log, CHIAKI_CODEC_H265,
+		60, NULL, NULL, frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+	fixture.decoder = &decoder;
+	munit_assert_false(fixture.session.connect_info.enable_idr_on_fec_failure);
+	video_packet(&fixture, 1, 0, 0);
+	int32_t lost;
+	ChiakiFfmpegFrame first = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(first.frame);
+	int64_t first_pts = first.frame->pts;
+	av_frame_free(&first.frame);
+	chiaki_video_receiver_set_waiting_for_idr(&fixture.receiver, true);
+	if(reject_first) {
+		munit_assert_int(avcodec_send_packet(decoder.codec_context, NULL), ==, 0);
+		video_packet(&fixture, 2, 0, 0);
+		munit_assert_true(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+		avcodec_flush_buffers(decoder.codec_context);
+	} else {
+		video_p_packet(&fixture, 2);
+	}
+	video_p_packet(&fixture, 3);
+	munit_assert_true(chiaki_video_receiver_get_waiting_for_idr(&fixture.receiver));
+	video_packet(&fixture, 4, 0, 0);
+	ChiakiFfmpegFrame next = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(next.frame);
+	munit_assert_int64(next.frame->pts - first_pts, ==, 3 * 16667);
+	munit_assert_int(lost, ==, reject_first ? 1 : 2);
+	munit_assert_int(chiaki_video_receiver_get_frames_lost_total(&fixture.receiver), ==, reject_first ? 1 : 2);
+	av_frame_free(&next.frame);
+	chiaki_ffmpeg_decoder_fini(&decoder);
+	chiaki_video_receiver_fini(&fixture.receiver);
+	return MUNIT_OK;
+}
+static char *wait_modes[] = {"two-skips", "reject-first", NULL};
+static MunitParameterEnum wait_params[] = {{"mode", wait_modes}, {NULL, NULL}};
+#endif
+
 static char *loss_scenarios[] = {"consecutive", "fec-wrap", "gap", "gap-wrap", "partial-then-gap", "fec-then-gap", NULL};
 static MunitParameterEnum loss_params[] = {{"scenario", loss_scenarios}, {NULL, NULL}};
 static char *healthy_starts[] = {"ordinary", "wrap", NULL};
@@ -338,6 +385,9 @@ static char *pts_scenarios[] = {"fec-wrap", "gap", "rejected-callback", NULL};
 static MunitParameterEnum pts_params[] = {{"scenario", pts_scenarios}, {NULL, NULL}};
 #endif
 static MunitTest tests[] = {
+#if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
+	{"/wait_period_pts", test_wait_period_pts, NULL, NULL, MUNIT_TEST_OPTION_NONE, wait_params},
+#endif
 	{"/idr_callback_rejection", test_idr_callback_rejection, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
 #if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
 	{"/idr_rejected_by_ffmpeg", test_idr_rejected_by_ffmpeg, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
