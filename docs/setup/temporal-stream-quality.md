@@ -1,15 +1,66 @@
 # Temporal stream correctness and quality experiments
 
 This patch preserves the user's selected NR/FG/VSR/sharpening settings. Its
-production changes correct receiver timing, keyframe acceptance and ownership
-of generated output textures. The investigated image-processing changes did
+production changes correct cadence sampling, receiver timing, keyframe acceptance
+and ownership of generated output textures. The investigated image-processing changes did
 not establish a reliable overall improvement and are excluded.
+
+## Cadence before decoder coalescing
+
+Frame generation estimates whether a stream contains alternating new/repeated
+pictures, such as 30 fps game output carried by a 60 fps stream. The GUI previously
+fed its compressed-size classifier only the newest picture returned by a decoder
+pull. FFmpeg may have produced several pictures during that pull, or discarded
+one while resolving send backpressure. Missing those observations can change
+the estimated cadence and FG multiplier even when the source cadence is stable.
+
+The unchanged classifier now observes every decoded picture under the decoder
+mutex, including pictures discarded while resolving `EAGAIN`. The pull still
+returns the newest picture and adds no retained-frame queue. A classified repeat
+is droppable only if its heuristic picture identity was returned by a previous
+pull. If a new picture was coalesced before being returned, its latest repeat
+remains available as that picture's representative. Metadata loss invalidates
+the phase and prohibits dropping until known observations reestablish it.
+
+The decoder carries its estimate to Direct Mapping. The legacy GUI fallback
+remains for inputs without decoder metadata. A zero-size/unknown picture is
+kept; the displayed cadence can retain its previous value for that one picture
+until the next known output reports the reset estimate. Frame generation being
+off still prevents repeat dropping, as before.
+
+A 240-frame HEVC fixture encodes 120 known input picture pairs. Pulling once per
+two packets previously returned 120 pictures without acquiring the source's
+half-rate cadence. The corrected path matches the all-picture reference and
+retains all 120 newest outputs. It also keeps 115 classified repeat outputs whose
+preceding picture had not been returned; naively dropping those outputs would
+lose new source pictures. A burst schedule previously produced ten additional
+classification transitions, while the corrected estimate follows the stable
+all-picture reference. Other delivery schedules and forced backpressure are
+covered by real-decoder and independent controlled-codec checks.
+
+The native FFmpeg decoder suite passes 23 cases, including pull schedules,
+unknown metadata and reinitialization. The C++ wrapper matches the frozen
+original classifier across 500,000 samples; its classification rules are
+unchanged.
+
+This corrects sampling and phase consistency, not the underlying heuristic.
+Compressed size cannot establish image identity: a separate 96-frame fixture
+with a genuine small change every frame produces 43 false repeat classifications
+in both the original full-rate classifier and this port. The threshold and
+classification rules are unchanged. Missing source pictures, encoding-size
+variation and GUI preparation/presentation failures remain separate limitations.
+A decoder-returned picture is not proof that it reached the display.
+
+Historical local logs showed frequent cadence transitions, which motivated this
+test. Those logs do not contain complete per-frame histories, so they cannot
+establish how many transitions this fix will remove in actual gameplay. The
+HEVC fixture proves the client-side failure mode without a live console.
 
 ## Receiver timing and keyframe recovery
 
 The receiver previously counted consecutive FEC failures more than once, missed
 entirely absent frame indices, and could report negative loss across 16-bit
-frame-number wrap. Each failed received frame now contributes one missing
+frame-number wrap. Each FEC-failed received frame now contributes one missing
 picture; entirely absent indices are counted once against the previous admitted
 frame with serial arithmetic. Duplicate/old packets and rejected profiles do
 not create extra losses. Startup still begins with the first observed picture,
@@ -103,8 +154,9 @@ optical-flow implementation.
 
 ## Practical limits
 
-These fixes address demonstrated correctness failures and preserve more accurate
-recovery timing. They do not establish removal of continuous clean-stream
+These fixes address demonstrated correctness failures, preserve more accurate
+recovery timing, and remove a source of sampling-induced FG cadence changes.
+They do not establish removal of continuous clean-stream
 shimmer, forest blur, ghosting or game object pop-in. In Direct Mapping, the loss
 count contributes dropped-picture accounting; correcting it alone does not
 change normally displayed pixels. Texture lifetime fixes concern transitions,
