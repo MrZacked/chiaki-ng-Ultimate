@@ -4,6 +4,7 @@
 #include <chiaki/config.h>
 #include <chiaki/log.h>
 #include <chiaki/thread.h>
+#include <chiaki/repeatcadence.h>
 
 #include <stdint.h>
 
@@ -27,9 +28,12 @@ struct chiaki_ffmpeg_frame_t
 	double duration;
 	bool recovered;
 	// Compressed size of the packet this frame was decoded from, 0 if unknown.
-	// A repeated picture (e.g. a 30 fps game in a 60 fps stream) is encoded as
-	// an almost empty P-frame, so the size tells new pictures from repeats.
 	size_t packet_size;
+	// All decoded pictures feed the size heuristic before newest-frame selection.
+	// 0 means unknown metadata. A classified repeat is droppable only when its
+	// heuristic picture serial was already returned by an earlier pull.
+	int source_cadence;
+	bool repeat_droppable;
 };
 
 #define CHIAKI_FFMPEG_PACKET_SIZE_HISTORY 32
@@ -62,6 +66,9 @@ struct chiaki_ffmpeg_decoder_t
 		bool recovered;
 	} packet_sizes[CHIAKI_FFMPEG_PACKET_SIZE_HISTORY];
 	unsigned int packet_size_next;
+	ChiakiRepeatCadenceDetector repeat_cadence;
+	uint64_t cadence_picture_serial;
+	uint64_t cadence_last_returned_picture_serial;
 };
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *decoder, ChiakiLog *log,

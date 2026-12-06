@@ -167,6 +167,21 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 				CHIAKI_LOGW(video_receiver->log, "Error sending corrupt frame.");
 		}
 
+		// Entirely absent frames never reach the frame processor. Count them
+		// once, after the previous partial frame has accounted for itself.
+		if(video_receiver->frame_index_cur >= 0)
+		{
+			ChiakiSeqNum16 next_received = (ChiakiSeqNum16)(video_receiver->frame_index_cur + 1);
+			if(chiaki_seq_num_16_gt(frame_index, next_received))
+			{
+				int32_t lost = (ChiakiSeqNum16)(frame_index - next_received);
+				chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+				video_receiver->frames_lost += lost;
+				video_receiver->frames_lost_total += lost;
+				chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+			}
+		}
+
 		video_receiver->frame_index_cur = frame_index;
 		err = chiaki_frame_processor_alloc_frame(&video_receiver->frame_processor, packet);
 		if(err != CHIAKI_ERR_SUCCESS)
@@ -229,10 +244,9 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				event.video_fec_failure.idr_request_sent = idr_request_sent;
 				chiaki_session_send_event(video_receiver->session, &event);
 			}
-		int32_t lost = video_receiver->frame_index_cur - next_frame_expected + 1;
 		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
-		video_receiver->frames_lost += lost;
-		video_receiver->frames_lost_total += lost;
+		video_receiver->frames_lost++;
+		video_receiver->frames_lost_total++;
 		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 		video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 	}
@@ -242,6 +256,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
+	bool resuming_idr = false;
 
 	ChiakiBitstreamSlice slice;
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
@@ -250,12 +265,17 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		{
 			if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_I)
 			{
-				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
-				CHIAKI_LOGI(video_receiver->log, "Received IDR frame, resuming decode");
+				resuming_idr = true;
 			}
 			else
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+				// This picture is intentionally not submitted; preserve its time
+				// period in the next callback just like other receiver drops.
+				chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+				video_receiver->frames_lost++;
+				video_receiver->frames_lost_total++;
+				chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 				return CHIAKI_ERR_SUCCESS;
 			}
@@ -305,6 +325,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		}
 		else
 		{
+			if(resuming_idr)
+			{
+				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
+				CHIAKI_LOGI(video_receiver->log, "IDR packet accepted by video callback, resuming decode");
+			}
 			add_ref_frame(video_receiver, video_receiver->frame_index_cur);
 			CHIAKI_LOGV(video_receiver->log, "Added reference %c frame %d", slice.slice_type == CHIAKI_BITSTREAM_SLICE_I ? 'I' : 'P', (int)video_receiver->frame_index_cur);
 		}

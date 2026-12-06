@@ -38,11 +38,18 @@ add_test(NAME unit COMMAND chiaki-unit)
 
 target_link_libraries(chiaki-unit chiaki-lib munit)
 
+# Compile the actual receiver with outgoing network/event boundaries supplied
+# by the fixture, so no live stream or socket is needed for loss regressions.
+add_executable(chiaki-videoreceivertest videoreceiver.c ../lib/src/videoreceiver.c)
+target_link_libraries(chiaki-videoreceivertest chiaki-lib munit)
+add_test(NAME video-receiver COMMAND chiaki-videoreceivertest)
+add_dependencies(chiaki-unit chiaki-videoreceivertest)
+
 if(CHIAKI_ENABLE_GUI)
 	find_package(Threads REQUIRED)
 	add_executable(chiaki-framehandofftest ../gui/tools/framehandofftest.cpp)
 	target_compile_features(chiaki-framehandofftest PRIVATE cxx_std_14)
-	target_include_directories(chiaki-framehandofftest PRIVATE ../gui/include)
+	target_include_directories(chiaki-framehandofftest PRIVATE ../gui/include ../lib/include)
 	target_link_libraries(chiaki-framehandofftest Threads::Threads)
 	add_test(NAME frame-handoff COMMAND chiaki-framehandofftest)
 	add_executable(chiaki-audiobuffertest ../gui/tools/audiobufferstatstest.cpp)
@@ -54,4 +61,5 @@ endif()
 
 if(CHIAKI_ENABLE_FFMPEG_DECODER)
 	target_link_libraries(chiaki-unit FFMPEG::avcodec FFMPEG::avutil)
+	target_link_libraries(chiaki-videoreceivertest FFMPEG::avcodec FFMPEG::avutil)
 endif()
