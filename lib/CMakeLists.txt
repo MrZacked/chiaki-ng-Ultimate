@@ -28,6 +28,7 @@ set(HEADER_FILES
 		include/chiaki/congestioncontrol.h
 		include/chiaki/stoppipe.h
 		include/chiaki/reorderqueue.h
+		include/chiaki/repeatcadence.h
 		include/chiaki/discoveryservice.h
 		include/chiaki/feedback.h
 		include/chiaki/feedbacksender.h

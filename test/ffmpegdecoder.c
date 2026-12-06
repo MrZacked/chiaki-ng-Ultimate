@@ -7,6 +7,9 @@
 #include <libavutil/frame.h>
 #include <libavutil/avutil.h>
 
+#include <stdlib.h>
+#include <string.h>
+
 #include "test_log.h"
 
 /* A generated black 64x64 HEVC IDR, with VPS/SPS/PPS and without encoder SEI.
@@ -92,6 +95,144 @@ static char *recovery_values[] = {"0", "1", NULL};
 static MunitParameterEnum recovery_parameters[] = {
 	{"original_recovered", recovery_values},
 	{"reject_packet", recovery_values},
+	{NULL, NULL},
+};
+
+/* Valid independently decodable pictures with trailing zero padding exercise
+ * the existing compressed-size heuristic, not actual image identity. */
+static int64_t cadence_test_send(ChiakiFfmpegDecoder *decoder, bool small, bool recovered)
+{
+	uint8_t packet[1024 + AV_INPUT_BUFFER_PADDING_SIZE] = {0};
+	memcpy(packet, recovery_test_packet, RECOVERY_TEST_PACKET_SIZE);
+	const int64_t pts = decoder->synthetic_packet_pts;
+	munit_assert_true(chiaki_ffmpeg_decoder_video_sample_cb(packet,
+			small ? RECOVERY_TEST_PACKET_SIZE : 1024, 0, recovered, decoder));
+	return pts;
+}
+
+static MunitResult test_cadence_before_decoder_coalescing(const MunitParameter params[], void *user)
+{
+	(void)user;
+	const int pull_every = atoi(munit_parameters_get(params, "pull_every"));
+	const bool alternating = munit_parameters_get(params, "alternating")[0] == '1';
+	ChiakiFfmpegDecoder decoder;
+	munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, get_test_log(), CHIAKI_CODEC_H265, 60,
+			NULL, NULL, recovery_test_frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+	ChiakiRepeatCadenceDetector reference;
+	chiaki_repeat_cadence_init(&reference);
+	uint64_t picture_serial = 0, last_returned_serial = 0;
+	for(int i = 0; i < 96; i++)
+	{
+		const bool small = alternating && i % 2;
+		const size_t size = small ? RECOVERY_TEST_PACKET_SIZE : 1024;
+		const bool repeat = chiaki_repeat_cadence_feed(&reference, size);
+		if(!repeat)
+			picture_serial++;
+		const bool recovered = i % 3 == 1;
+		const int64_t pts = cadence_test_send(&decoder, small, recovered);
+		if((i + 1) % pull_every && i != 95)
+			continue;
+		int32_t lost;
+		ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+		munit_assert_not_null(output.frame);
+		munit_assert_int64(output.frame->pts, ==, pts);
+		munit_assert_size(output.packet_size, ==, size);
+		munit_assert_int(output.recovered, ==, recovered);
+		munit_assert_int(output.source_cadence, ==, chiaki_repeat_cadence_get(&reference));
+		munit_assert_int(output.repeat_droppable, ==, repeat && picture_serial == last_returned_serial);
+		last_returned_serial = picture_serial;
+		av_frame_free(&output.frame);
+	}
+	for(int i = 0; i < 3; i++)
+	{
+		int32_t lost;
+		ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+		munit_assert_null(output.frame);
+		munit_assert_int(output.source_cadence, ==, 0);
+		munit_assert_false(output.repeat_droppable);
+	}
+	chiaki_ffmpeg_decoder_fini(&decoder);
+	return MUNIT_OK;
+}
+
+static MunitResult test_cadence_unknown_metadata(const MunitParameter params[], void *user)
+{
+	(void)user;
+	const int unknown = atoi(munit_parameters_get(params, "unknown"));
+	ChiakiFfmpegDecoder decoder;
+	munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, get_test_log(), CHIAKI_CODEC_H265, 60,
+			NULL, NULL, recovery_test_frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+	for(int i = 0; i < 12; i++)
+	{
+		cadence_test_send(&decoder, i % 2, false);
+		int32_t lost;
+		ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+		munit_assert_not_null(output.frame);
+		av_frame_free(&output.frame);
+	}
+	munit_assert_int(chiaki_repeat_cadence_get(&decoder.repeat_cadence), ==, 2);
+	// A rejected or accepted-without-picture input must not advance the phase.
+	const ChiakiRepeatCadenceDetector before = decoder.repeat_cadence;
+	const uint64_t serial_before = decoder.cadence_picture_serial;
+	uint8_t invalid[8 + AV_INPUT_BUFFER_PADDING_SIZE] = {1, 2, 3, 4, 5, 6, 7, 8};
+	chiaki_ffmpeg_decoder_video_sample_cb(invalid, 8, 0, false, &decoder);
+	int32_t empty_lost;
+	ChiakiFfmpegFrame empty = chiaki_ffmpeg_decoder_pull_frame(&decoder, &empty_lost);
+	munit_assert_null(empty.frame);
+	munit_assert_memory_equal(sizeof(before), &before, &decoder.repeat_cadence);
+	munit_assert_uint64(decoder.cadence_picture_serial, ==, serial_before);
+	if(unknown == 1)
+		decoder.synthetic_packet_pts = AV_NOPTS_VALUE;
+	const int64_t pts = cadence_test_send(&decoder, false, true);
+	if(unknown == 0)
+		memset(decoder.packet_sizes, 0, sizeof(decoder.packet_sizes));
+	if(unknown == 2)
+	{
+		// Rejected packets can wrap the metadata ring while a decoded picture
+		// is still pending. Its old size must not be guessed from newer data.
+		munit_assert_int(avcodec_send_packet(decoder.codec_context, NULL), ==, 0);
+		for(int i = 0; i < CHIAKI_FFMPEG_PACKET_SIZE_HISTORY; i++)
+			munit_assert_false(chiaki_ffmpeg_decoder_video_sample_cb(recovery_test_packet,
+					RECOVERY_TEST_PACKET_SIZE, 0, false, &decoder));
+	}
+	int32_t lost;
+	ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(output.frame);
+	munit_assert_int64(output.frame->pts, ==, pts);
+	munit_assert_size(output.packet_size, ==, 0);
+	munit_assert_int(output.source_cadence, ==, 0);
+	munit_assert_false(output.repeat_droppable);
+	munit_assert_int(chiaki_repeat_cadence_get(&decoder.repeat_cadence), ==, 1);
+	av_frame_free(&output.frame);
+	if(unknown == 2)
+	{
+		chiaki_ffmpeg_decoder_fini(&decoder);
+		munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, get_test_log(), CHIAKI_CODEC_H265, 60,
+				NULL, NULL, recovery_test_frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+		munit_assert_uint64(decoder.cadence_picture_serial, ==, 0);
+		munit_assert_uint64(decoder.cadence_last_returned_picture_serial, ==, 0);
+	}
+	else if(unknown == 1)
+		decoder.synthetic_packet_pts = 1000000;
+	cadence_test_send(&decoder, true, false);
+	output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(output.frame);
+	munit_assert_int(output.source_cadence, ==, 1);
+	munit_assert_false(output.repeat_droppable);
+	av_frame_free(&output.frame);
+	chiaki_ffmpeg_decoder_fini(&decoder);
+	return MUNIT_OK;
+}
+
+static char *cadence_pull_values[] = {"1", "2", "3", "5", NULL};
+static MunitParameterEnum cadence_parameters[] = {
+	{"pull_every", cadence_pull_values},
+	{"alternating", recovery_values},
+	{NULL, NULL},
+};
+static char *cadence_unknown_values[] = {"0", "1", "2", NULL};
+static MunitParameterEnum cadence_unknown_parameters[] = {
+	{"unknown", cadence_unknown_values},
 	{NULL, NULL},
 };
 
@@ -250,6 +391,16 @@ static MunitResult test_duration_120fps(const MunitParameter params[], void *use
 }
 
 MunitTest tests_ffmpegdecoder[] = {
+	{
+		"/cadence_before_decoder_coalescing",
+		test_cadence_before_decoder_coalescing,
+		NULL, NULL, MUNIT_TEST_OPTION_NONE, cadence_parameters
+	},
+	{
+		"/cadence_unknown_metadata",
+		test_cadence_unknown_metadata,
+		NULL, NULL, MUNIT_TEST_OPTION_NONE, cadence_unknown_parameters
+	},
 	{
 		"/recovery_after_no_picture",
 		test_recovery_after_no_picture,

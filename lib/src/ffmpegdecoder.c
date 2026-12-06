@@ -42,6 +42,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ffmpeg_decoder_init(ChiakiFfmpegDecoder *de
 	decoder->synthetic_packet_pts = 0;
 	memset(decoder->packet_sizes, 0, sizeof(decoder->packet_sizes));
 	decoder->packet_size_next = 0;
+	chiaki_repeat_cadence_init(&decoder->repeat_cadence);
+	decoder->cadence_picture_serial = 0;
+	decoder->cadence_last_returned_picture_serial = 0;
 	decoder->synthetic_framerate = (AVRational){max_fps > 0 ? (int)max_fps : 60, 1};
 	decoder->synthetic_time_base = (AVRational){1, 1000000};
 	decoder->synthetic_frame_duration_us = chiaki_ffmpeg_decoder_default_frame_duration_us(max_fps);
@@ -135,6 +138,40 @@ CHIAKI_EXPORT void chiaki_ffmpeg_decoder_fini(ChiakiFfmpegDecoder *decoder)
 	chiaki_mutex_fini(&decoder->mutex);
 }
 
+// Called under the decoder mutex for every decoded output, including pictures
+// discarded by send-EAGAIN or by the newest-frame pull below.
+static bool chiaki_ffmpeg_decoder_observe_frame(ChiakiFfmpegDecoder *decoder, AVFrame *frame,
+		size_t *packet_size, bool *recovered)
+{
+	*packet_size = 0;
+	*recovered = false;
+	// Decoding may be delayed or reject a packet without producing a picture.
+	// Use this decoded frame's metadata, not the last packet submitted.
+	if(frame->pts != AV_NOPTS_VALUE)
+	{
+		for(unsigned int i = 0; i < CHIAKI_FFMPEG_PACKET_SIZE_HISTORY; i++)
+		{
+			if(decoder->packet_sizes[i].pts == frame->pts && decoder->packet_sizes[i].size)
+			{
+				*packet_size = decoder->packet_sizes[i].size;
+				*recovered = decoder->packet_sizes[i].recovered;
+				break;
+			}
+		}
+	}
+	if(!*packet_size)
+	{
+		// An unobserved picture invalidates the alternating phase.
+		chiaki_repeat_cadence_init(&decoder->repeat_cadence);
+		decoder->cadence_picture_serial++;
+		return false;
+	}
+	const bool repeat = chiaki_repeat_cadence_feed(&decoder->repeat_cadence, *packet_size);
+	if(!repeat)
+		decoder->cadence_picture_serial++;
+	return repeat;
+}
+
 CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
 	ChiakiFfmpegDecoder *decoder = user;
@@ -217,6 +254,12 @@ send_packet:
 				goto hell;
 			}
 			r = avcodec_receive_frame(decoder->codec_context, frame);
+			if(r == 0)
+			{
+				size_t discarded_size;
+				bool discarded_recovered;
+				chiaki_ffmpeg_decoder_observe_frame(decoder, frame, &discarded_size, &discarded_recovered);
+			}
 			av_frame_free(&frame);
 			if(r != 0)
 			{
@@ -251,6 +294,9 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 	// always try to pull as much as possible and return only the very last frame
 	AVFrame *frame_last = NULL;
 	AVFrame *frame = NULL;
+	size_t packet_size = 0;
+	bool recovered = false;
+	bool selected_repeat = false;
 	while(true)
 	{
 		AVFrame *next_frame;
@@ -276,25 +322,17 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 			frame = frame_last;
 			break;
 		}
+		selected_repeat = chiaki_ffmpeg_decoder_observe_frame(decoder, frame, &packet_size, &recovered);
 	}
 	*frames_lost = decoder->frames_lost;
-	bool recovered = false;
 	decoder->frames_lost = 0;
-	size_t packet_size = 0;
-	// Decoding may be delayed or reject a packet without producing a picture.
-	// Use the returned frame's metadata, not the last packet submitted.
-	if(frame && frame->pts != AV_NOPTS_VALUE)
-	{
-		for(unsigned int i = 0; i < CHIAKI_FFMPEG_PACKET_SIZE_HISTORY; i++)
-		{
-			if(decoder->packet_sizes[i].pts == frame->pts && decoder->packet_sizes[i].size)
-			{
-				packet_size = decoder->packet_sizes[i].size;
-				recovered = decoder->packet_sizes[i].recovered;
-				break;
-			}
-		}
-	}
+	const int source_cadence = frame && packet_size ? chiaki_repeat_cadence_get(&decoder->repeat_cadence) : 0;
+	// Keep a latest repeat if its new-picture partner was discarded before any
+	// pull returned it. This retains newest-frame selection without extra delay.
+	const bool repeat_droppable = frame && packet_size && selected_repeat &&
+		decoder->cadence_picture_serial == decoder->cadence_last_returned_picture_serial;
+	if(frame)
+		decoder->cadence_last_returned_picture_serial = decoder->cadence_picture_serial;
 	if(recovered)
 		frame->decode_error_flags |= FF_DECODE_ERROR_INVALID_BITSTREAM;
 	AVRational pkt_timebase = decoder->codec_context->pkt_timebase;
@@ -306,6 +344,8 @@ CHIAKI_EXPORT ChiakiFfmpegFrame chiaki_ffmpeg_decoder_pull_frame(ChiakiFfmpegDec
 	frame_plus_stats.frame = frame;
 	frame_plus_stats.recovered = recovered;
 	frame_plus_stats.packet_size = packet_size;
+	frame_plus_stats.source_cadence = source_cadence;
+	frame_plus_stats.repeat_droppable = repeat_droppable;
 	if(frame)
 	{
 		chiaki_ffmpeg_frame_get_timing(

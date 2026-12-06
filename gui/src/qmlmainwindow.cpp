@@ -3208,16 +3208,18 @@ bool QmlMainWindow::acceptDirectFrame(const ChiakiFfmpegFrame &frame, int32_t fr
     stream_frames_current.fetchAndAddRelaxed(1);
     // Synthetic startup frames have no packet metadata and run on the GUI
     // thread; leave the frame thread's cadence detector untouched for them.
+    // A real unknown packet is also kept; the next known decoder output
+    // reports its reset cadence instead of continuing an uncertain phase.
     if (!frame.packet_size)
         return true;
-    const bool repeat = repeat_detector.feed(frame.packet_size);
-    const int cadence = repeat_detector.cadence();
+    const bool decoder_cadence_known = frame.source_cadence == 1 || frame.source_cadence == 2;
+    const bool repeat = decoder_cadence_known ? frame.repeat_droppable : repeat_detector.feed(frame.packet_size);
+    const int cadence = decoder_cadence_known ? frame.source_cadence : repeat_detector.cadence();
     if (fg_source_cadence.fetchAndStoreRelaxed(cadence) != cadence) {
         qCInfo(chiakiGui).nospace() << "Source cadence: "
             << (cadence == 2 ? "every picture repeated (e.g. 30 fps game in a 60 fps stream)"
                              : "a new picture every stream frame")
-            << ", new picture " << static_cast<qint64>(repeat_detector.newPictureSize())
-            << " B, last frame " << static_cast<qint64>(repeat_detector.lastSize()) << " B";
+            << ", last decoded packet " << static_cast<qint64>(frame.packet_size) << " B";
     }
     return !repeat || fg_status_backend.loadRelaxed() <= 0;
 }
