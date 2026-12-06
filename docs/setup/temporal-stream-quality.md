@@ -33,9 +33,9 @@ two packets previously returned 120 pictures without acquiring the source's
 half-rate cadence. The corrected path matches the all-picture reference and
 retains all 120 newest outputs. It also keeps 115 classified repeat outputs whose
 preceding picture had not been returned; naively dropping those outputs would
-lose new source pictures. A burst schedule previously produced ten additional
-classification transitions, while the corrected estimate follows the stable
-all-picture reference. Other delivery schedules and forced backpressure are
+lose new source pictures. A burst schedule previously produced ten
+classification transitions versus one in the stable all-picture reference,
+which the corrected estimate follows. Other schedules and forced backpressure are
 covered by real-decoder and independent controlled-codec checks.
 
 The native FFmpeg decoder suite passes 23 cases, including pull schedules,
