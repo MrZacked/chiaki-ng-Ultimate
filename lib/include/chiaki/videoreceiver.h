@@ -37,6 +37,7 @@ typedef struct chiaki_video_receiver_t
 	ChiakiBitstream bitstream;
 	ChiakiMutex waiting_for_idr_mutex;
 	bool waiting_for_idr;
+	bool current_frame_accepted;
 	ChiakiMutex frames_lost_mutex;
 } ChiakiVideoReceiver;
 

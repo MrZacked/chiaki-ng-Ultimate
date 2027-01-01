@@ -41,6 +41,7 @@ typedef struct chiaki_takion_av_packet_t
 	bool uses_nalu_info_structs;
 	bool is_video;
 	bool is_haptics;
+	bool video_frame_complete; // Set by the synchronous video callback once the picture is accepted.
 	ChiakiSeqNum16 unit_index;
 	uint16_t units_in_frame_total; // source + units_in_frame_fec
 	uint16_t units_in_frame_fec;
@@ -158,6 +159,9 @@ typedef struct chiaki_takion_t
 	ChiakiReorderQueue data_queue;
 	ChiakiReorderQueue video_queue;
 	bool video_queue_initialized;
+	ChiakiSeqNum16 video_queue_fec_frame;
+	ChiakiSeqNum16 video_queue_fec_end;
+	uint16_t video_queue_fec_remaining;
 	int64_t video_queue_head_wait_start_us;
 	uint64_t video_queue_head_wait_seq_num;
 	ChiakiTakionSendBuffer send_buffer;

@@ -64,6 +64,7 @@ struct chiaki_ffmpeg_decoder_t
 		int64_t pts;
 		size_t size;
 		bool recovered;
+		bool follows_loss;
 	} packet_sizes[CHIAKI_FFMPEG_PACKET_SIZE_HISTORY];
 	unsigned int packet_size_next;
 	ChiakiRepeatCadenceDetector repeat_cadence;

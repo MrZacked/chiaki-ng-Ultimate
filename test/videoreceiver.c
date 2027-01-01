@@ -4,6 +4,7 @@
 #include <chiaki/config.h>
 #include <chiaki/session.h>
 #include <chiaki/videoreceiver.h>
+#include "../lib/src/takionvideo.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -110,6 +111,78 @@ static void video_packet(VideoFixture *fixture, uint16_t index, int partial, uin
 	/* A non-last partial unit fails only when a later frame flushes it. */
 	packet.unit_index = partial == 1 ? 2 : 0;
 	chiaki_video_receiver_av_packet(&fixture->receiver, &packet);
+}
+
+static MunitResult test_unused_video_parity(const MunitParameter params[], void *user)
+{
+	(void)params; (void)user;
+	VideoFixture fixture;
+	video_init(&fixture);
+	uint8_t data[sizeof(video_idr) + 2] = {0};
+	memcpy(data + 2, video_idr, sizeof(video_idr));
+	ChiakiTakionAVPacket packet = {0};
+	packet.is_video = true;
+	packet.frame_index = UINT16_MAX;
+	packet.packet_index = UINT16_MAX - 1;
+	packet.units_in_frame_total = 3;
+	packet.units_in_frame_fec = 2;
+	packet.data = data;
+	packet.data_size = sizeof(data);
+	chiaki_video_receiver_av_packet(&fixture.receiver, &packet);
+	munit_assert_true(packet.video_frame_complete);
+	munit_assert_int(fixture.callbacks, ==, 1);
+
+	ChiakiTakion takion = {0};
+	ChiakiReorderQueue *queue = &takion.video_queue;
+	munit_assert_int(chiaki_reorder_queue_init_16(queue, 3, UINT16_MAX), ==, CHIAKI_ERR_SUCCESS);
+	takion_video_note_completion(&takion, &packet);
+	TakionAVPacketEntry next = {0};
+	next.packet = packet;
+	next.packet.frame_index = 0;
+	next.packet.packet_index = 1;
+	next.packet.units_in_frame_total = 4;
+	chiaki_reorder_queue_push(queue, 1, &next);
+	munit_assert_false(takion_video_skip_unused_fec(&takion, queue));
+	TakionAVPacketEntry second = next;
+	second.packet.unit_index = 1;
+	second.packet.packet_index = 2;
+	chiaki_reorder_queue_push(queue, 2, &second);
+	// A gap can contain source data until the next frame confirms the boundary.
+	next.packet.unit_index = 1;
+	munit_assert_false(takion_video_skip_unused_fec(&takion, queue));
+	next.packet.unit_index = 0;
+	next.packet.frame_index = 1;
+	munit_assert_false(takion_video_skip_unused_fec(&takion, queue));
+	next.packet.frame_index = 0;
+	munit_assert_uint64(queue->begin, ==, UINT16_MAX);
+	munit_assert_true(takion_video_skip_unused_fec(&takion, queue));
+	uint64_t seq;
+	void *entry;
+	munit_assert_true(chiaki_reorder_queue_pull(queue, &seq, &entry));
+	munit_assert_uint64(seq, ==, 1);
+	munit_assert_ptr_equal(entry, &next);
+	munit_assert_true(chiaki_reorder_queue_pull(queue, &seq, &entry));
+	munit_assert_ptr_equal(entry, &second);
+	munit_assert_uint64(queue->count, ==, 0);
+
+	fixture.reject_next = true;
+	next.packet.units_in_frame_total = 3;
+	chiaki_video_receiver_av_packet(&fixture.receiver, &next.packet);
+	munit_assert_false(next.packet.video_frame_complete);
+	takion_video_note_completion(&takion, &next.packet);
+	munit_assert_uint16(takion.video_queue_fec_remaining, ==, 0);
+	chiaki_reorder_queue_fini(queue);
+	chiaki_video_receiver_fini(&fixture.receiver);
+
+	// Frame zero matches the initial completion index, even on rejection.
+	video_init(&fixture);
+	fixture.reject_next = true;
+	packet.frame_index = 0;
+	chiaki_video_receiver_av_packet(&fixture.receiver, &packet);
+	munit_assert_int(fixture.callbacks, ==, 1);
+	munit_assert_false(packet.video_frame_complete);
+	chiaki_video_receiver_fini(&fixture.receiver);
+	return MUNIT_OK;
 }
 
 static MunitResult test_loss_accounting(const MunitParameter params[], void *user)
@@ -385,6 +458,7 @@ static char *pts_scenarios[] = {"fec-wrap", "gap", "rejected-callback", NULL};
 static MunitParameterEnum pts_params[] = {{"scenario", pts_scenarios}, {NULL, NULL}};
 #endif
 static MunitTest tests[] = {
+	{"/unused_video_parity", test_unused_video_parity, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
 #if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
 	{"/wait_period_pts", test_wait_period_pts, NULL, NULL, MUNIT_TEST_OPTION_NONE, wait_params},
 #endif

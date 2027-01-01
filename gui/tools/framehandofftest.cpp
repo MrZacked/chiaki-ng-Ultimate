@@ -121,6 +121,30 @@ static void cadenceBeforeCoalescing()
     check(actual.cadence() == 1 && !actual.feed(8000), "new session resets cadence history");
 }
 
+static void cadenceAfterComplexityChange()
+{
+    RepeatCadenceDetector detector;
+    for (int i = 0; i < 24; ++i)
+        detector.feed(i % 2 ? 300 : 80000);
+    check(detector.cadence() == 2, "paired input establishes half-rate lock");
+    for (int i = 0; i < 20; ++i) {
+        check(!detector.feed(640) && detector.feed(510), "low-detail pairs retain their phase");
+        check(!detector.feed(120) && detector.feed(120), "identical holds retain their phase");
+    }
+    for (int i = 0; i < 3; ++i)
+        check(!detector.feed(540) && detector.feed(610), "isolated ambiguous pairs preserve phase");
+    check(!detector.feed(900) && detector.feed(100), "clear contrast interrupts the ambiguous run");
+    for (int i = 0; i < 3; ++i)
+        check(!detector.feed(530) && detector.feed(600), "fresh evidence needed after clear pair");
+    check(!detector.feed(530) && !detector.feed(600) && detector.cadence() == 1,
+          "keep the current picture as sustained size contrast disappears");
+    for (int i = 0; i < 60; ++i)
+        check(!detector.feed(600 + i), "full-rate motion stays unlocked after scene complexity falls");
+    for (int i = 0; i < 12; ++i)
+        detector.feed(i % 2 ? 100 : 80000);
+    check(detector.cadence() == 2, "genuine alternation can lock again");
+}
+
 static void producerConsumerRace()
 {
     Handoff handoff;
@@ -237,6 +261,7 @@ int main()
     stalledConsumer();
     cancelledAndReplacedSession();
     cadenceBeforeCoalescing();
+    cadenceAfterComplexityChange();
     producerConsumerRace();
     generatedOutputLifetime();
     check(Frame::live == 0, "no frame remains after all tests");

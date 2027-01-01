@@ -155,6 +155,38 @@ static MunitResult test_cadence_before_decoder_coalescing(const MunitParameter p
 	return MUNIT_OK;
 }
 
+static MunitResult test_cadence_after_missing_picture(const MunitParameter params[], void *user)
+{
+	(void)params;
+	(void)user;
+	ChiakiFfmpegDecoder decoder;
+	munit_assert_int(chiaki_ffmpeg_decoder_init(&decoder, get_test_log(), CHIAKI_CODEC_H265, 60,
+			NULL, NULL, recovery_test_frame_available, NULL), ==, CHIAKI_ERR_SUCCESS);
+	for(int i = 0; i < 13; i++)
+	{
+		cadence_test_send(&decoder, i % 2, false);
+		int32_t lost;
+		ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+		munit_assert_not_null(output.frame);
+		av_frame_free(&output.frame);
+	}
+	munit_assert_int(chiaki_repeat_cadence_get(&decoder.repeat_cadence), ==, 2);
+	// A repeat was lost. The following low-detail picture lands in the
+	// old repeat slot but must be available for presentation.
+	munit_assert_true(chiaki_ffmpeg_decoder_video_sample_cb(recovery_test_packet,
+			RECOVERY_TEST_PACKET_SIZE, 1, false, &decoder));
+	int32_t lost;
+	ChiakiFfmpegFrame output = chiaki_ffmpeg_decoder_pull_frame(&decoder, &lost);
+	munit_assert_not_null(output.frame);
+	munit_assert_int(lost, ==, 1);
+	munit_assert_size(output.packet_size, ==, RECOVERY_TEST_PACKET_SIZE);
+	munit_assert_false(output.repeat_droppable);
+	munit_assert_int(output.source_cadence, ==, 1);
+	av_frame_free(&output.frame);
+	chiaki_ffmpeg_decoder_fini(&decoder);
+	return MUNIT_OK;
+}
+
 static MunitResult test_cadence_unknown_metadata(const MunitParameter params[], void *user)
 {
 	(void)user;
@@ -391,6 +423,11 @@ static MunitResult test_duration_120fps(const MunitParameter params[], void *use
 }
 
 MunitTest tests_ffmpegdecoder[] = {
+	{
+		"/cadence_after_missing_picture",
+		test_cadence_after_missing_picture,
+		NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL
+	},
 	{
 		"/cadence_before_decoder_coalescing",
 		test_cadence_before_decoder_coalescing,
