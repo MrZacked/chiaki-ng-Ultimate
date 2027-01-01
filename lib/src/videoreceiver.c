@@ -44,6 +44,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->frame_index_cur = -1;
 	video_receiver->frame_index_prev = -1;
 	video_receiver->frame_index_prev_complete = 0;
+	video_receiver->current_frame_accepted = false;
 
 	chiaki_frame_processor_init(&video_receiver->frame_processor, video_receiver->log);
 	video_receiver->packet_stats = packet_stats;
@@ -113,6 +114,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_stream_info(ChiakiVideoReceiver *video_
 
 CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_receiver, ChiakiTakionAVPacket *packet)
 {
+	packet->video_frame_complete = false;
 	// old frame?
 	ChiakiSeqNum16 frame_index = packet->frame_index;
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
@@ -183,6 +185,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 		}
 
 		video_receiver->frame_index_cur = frame_index;
+		video_receiver->current_frame_accepted = false;
 		err = chiaki_frame_processor_alloc_frame(&video_receiver->frame_processor, packet);
 		if(err != CHIAKI_ERR_SUCCESS)
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not allocate frame for packet.");
@@ -201,6 +204,11 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 		if(err != CHIAKI_ERR_SUCCESS)
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not flush frame.");
 	}
+
+	// Once accepted, the receiver only counts trailing repair packets for statistics.
+	packet->video_frame_complete = err == CHIAKI_ERR_SUCCESS && video_receiver->current_frame_accepted
+		&& packet->units_in_frame_fec == video_receiver->frame_processor.units_fec_expected
+		&& packet->units_in_frame_total == video_receiver->frame_processor.units_source_expected + packet->units_in_frame_fec;
 }
 
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver)
@@ -330,6 +338,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
 				CHIAKI_LOGI(video_receiver->log, "IDR packet accepted by video callback, resuming decode");
 			}
+			video_receiver->current_frame_accepted = true;
 			add_ref_frame(video_receiver, video_receiver->frame_index_cur);
 			CHIAKI_LOGV(video_receiver->log, "Added reference %c frame %d", slice.slice_type == CHIAKI_BITSTREAM_SLICE_I ? 'I' : 'P', (int)video_receiver->frame_index_cur);
 		}
