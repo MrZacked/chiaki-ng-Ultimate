@@ -155,6 +155,10 @@ static bool chiaki_ffmpeg_decoder_observe_frame(ChiakiFfmpegDecoder *decoder, AV
 			{
 				*packet_size = decoder->packet_sizes[i].size;
 				*recovered = decoder->packet_sizes[i].recovered;
+				// A missing stream picture can invert the repeat phase. Apply
+				// the break in decode order, after any delayed older pictures.
+				if(decoder->packet_sizes[i].follows_loss)
+					chiaki_repeat_cadence_init(&decoder->repeat_cadence);
 				break;
 			}
 		}
@@ -237,6 +241,7 @@ CHIAKI_EXPORT bool chiaki_ffmpeg_decoder_video_sample_cb(uint8_t *buf, size_t bu
 	decoder->packet_sizes[decoder->packet_size_next].pts = packet->pts;
 	decoder->packet_sizes[decoder->packet_size_next].size = buf_size;
 	decoder->packet_sizes[decoder->packet_size_next].recovered = frame_recovered;
+	decoder->packet_sizes[decoder->packet_size_next].follows_loss = frames_lost > 0;
 	decoder->packet_size_next = (decoder->packet_size_next + 1) % CHIAKI_FFMPEG_PACKET_SIZE_HISTORY;
 	decoder->synthetic_packet_pts += synthetic_duration_pts;
 	int r;
